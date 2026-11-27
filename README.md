@@ -6,7 +6,7 @@ about 95-120.
 
 The name comes from Warband's Ironflesh skill, which added 2 HP per point.
 
-Status: design only. No code yet. See:
+Status: design done; project skeleton builds (C# latest on net472), no gameplay code yet. See:
 
 - [docs/DESIGN.md](docs/DESIGN.md): how HP works in vanilla and in Dell'Arte Della Guerra, the formula, the list of
   places that assume 100 HP, and a C# sketch.
@@ -26,3 +26,15 @@ Status: design only. No code yet. See:
 - Bannerlord 1.5.7 (Steam, `D:\steam\steamapps\common\Mount & Blade II Bannerlord`)
 - Dell'Arte Della Guerra (DADG) v0.1.0 beta. It changes damage and armour, not HP. Ironflesh has to chain with
   its models.
+
+## Build and deploy
+
+```powershell
+dotnet build                      # writes Module\bin\Win64_Shipping_Client\Ironflesh.dll
+.\deploy.ps1                      # build, then copy Module\ to <Game>\Modules\Ironflesh
+.\deploy.ps1 -Action Uninstall
+```
+
+The game folder defaults to the Steam path; override with `-GameDir` or the `BANNERLORD_DIR` environment
+variable. The project targets net472 (Bannerlord's runtime) with `LangVersion latest`; `Polyfills.cs` supplies
+the compiler types .NET Framework lacks.

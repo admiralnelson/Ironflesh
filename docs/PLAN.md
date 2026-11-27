@@ -11,11 +11,11 @@ Section numbers refer to `DESIGN.md`.
 
 ## Step 1: project skeleton
 
-- [ ] `src/Ironflesh/Ironflesh.csproj`: net472, `GameDir` property, `Private=false` references to
+- [x] `src/Ironflesh/Ironflesh.csproj`: net472, `GameDir` property, `Private=false` references to
       TaleWorlds.Core, Library, Localization, MountAndBlade, CampaignSystem, ObjectSystem, and SandBox.
-- [ ] `Module/SubModule.xml`: Id `Ironflesh`, depends on Native, SandBoxCore, Sandbox v1.5.7. Add DADG as
+- [x] `Module/SubModule.xml`: Id `Ironflesh`, depends on Native, SandBoxCore, Sandbox v1.5.7. Add DADG as
       optional / LoadBeforeThis.
-- [ ] Deploy script that copies `Module/` to `<Game>/Modules/Ironflesh`.
+- [x] Deploy script (`deploy.ps1`) that copies `Module/` to `<Game>/Modules/Ironflesh`.
 
 ## Step 2: core HP model (DESIGN §4, §5.1-1)
 

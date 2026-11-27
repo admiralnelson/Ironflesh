@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Bannerlord 1.5.7 runs on .NET Framework 4.7.2; the language version is independent of it. -->
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>Ironflesh</AssemblyName>
+    <RootNamespace>Ironflesh</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- The build writes straight into the module folder that deploy.ps1 copies into the game. -->
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\Module\bin\Win64_Shipping_Client\</OutputPath>
+    <DebugType>portable</DebugType>
+
+    <!-- Override with -p:GameDir=... or the BANNERLORD_DIR environment variable. -->
+    <GameDir Condition="'$(GameDir)' == '' and '$(BANNERLORD_DIR)' != ''">$(BANNERLORD_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Mount &amp; Blade II Bannerlord</GameDir>
+    <BannerlordBin>$(GameDir)\bin\Win64_Shipping_Client</BannerlordBin>
+  </PropertyGroup>
+
+  <!-- Game assemblies: compile against them, never copy them (Private=false). -->
+  <ItemGroup>
+    <Reference Include="TaleWorlds.CampaignSystem" HintPath="$(BannerlordBin)\TaleWorlds.CampaignSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.Core" HintPath="$(BannerlordBin)\TaleWorlds.Core.dll" Private="false" />
+    <Reference Include="TaleWorlds.Library" HintPath="$(BannerlordBin)\TaleWorlds.Library.dll" Private="false" />
+    <Reference Include="TaleWorlds.Localization" HintPath="$(BannerlordBin)\TaleWorlds.Localization.dll" Private="false" />
+    <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordBin)\TaleWorlds.MountAndBlade.dll" Private="false" />
+    <Reference Include="TaleWorlds.ObjectSystem" HintPath="$(BannerlordBin)\TaleWorlds.ObjectSystem.dll" Private="false" />
+    <Reference Include="SandBox" HintPath="$(GameDir)\Modules\SandBox\bin\Win64_Shipping_Client\SandBox.dll" Private="false" />
+  </ItemGroup>
+
+</Project>
