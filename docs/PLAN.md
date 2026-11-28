@@ -16,50 +16,123 @@ Section numbers refer to `DESIGN.md`.
 - [x] `Module/SubModule.xml`: Id `Ironflesh`, depends on Native, SandBoxCore, Sandbox v1.5.7. Add DADG as
       optional / LoadBeforeThis.
 - [x] Deploy script (`deploy.ps1`) that copies `Module/` to `<Game>/Modules/Ironflesh`.
+- [ ] TODO: add `Bannerlord.Harmony` as a required dependency in `SubModule.xml` and a `Private=false` reference
+      to its `0Harmony.dll` in the csproj (DESIGN §5.3). The body lock (Step 7) needs Harmony.
 
 ## Step 2: core HP model (DESIGN §4, §5.1-1)
 
-- [ ] `IronfleshFormula`: TroopCore, HeroCore, MightyBlowShare. Keep the constants in one place.
-- [ ] `IronfleshCharacterStatsModel : CharacterStatsModel`, which wraps `BaseModel`:
-      - `MaxHitpoints`;
-      - `WoundedHitPointLimit` = 20% of max;
+- [ ] `AsymHp`: every formula constant in one place (DESIGN §4.3.7, §4.4.5):
+      - HP: `TroopBase`, `TroopPerLevel`, `TroopMeleeDiv`, `TroopMin`, `TroopMax`, `HeroBase`, `HeroVigorMul`,
+        `HeroSkillDiv`, `MeleeShare`, `LeadershipShare`, `HeroPerkScale`, `WoundedFrac`, `PresenceEnabled`
+        (functions in the same class: `TroopCore`, `HeroCore`, `MightyBlowShare`);
+      - Veteran: `VetXpX0`, `VetXpK`, `VetBattlesB0`, `VetBattlesK`;
+      - honour rule: `StrengthSmoothing`, `DCap`, `DMin`, `MinEnemyStrength`, `MinCasualtyStrength`,
+        `SiegeLongDays`, `SiegeGruesomeFrac`, `GreatOddsWeight` = 1.0 (off), label cut-offs;
+      - seeding: `SeedPerYear`, `SeedAgeStart`, `SeedMaxBattles`, `SeedOccLord`, `SeedOccWanderer`, `SeedDiscount`;
+      - body: `BodyHeightPts`, `BodyBuildPts`, `BodyWeightPts` = 0, `NormaliseHeightByGender` = false.
+- [ ] `AsymHpCharacterStatsModel : CharacterStatsModel`, which wraps `BaseModel`:
+      - `MaxHitpoints`: HeroCore (with Body) + 0.5 × perks + VeteranXp + VeteranBattles, **no cap**;
+      - `WoundedHitPointLimit` = `WoundedFrac` (20%) of max;
       - forward `MaxCharacterTier` and `GetTier`.
 - [ ] Register through `AddModel` in `OnGameStart` (campaign only).
-- [ ] Check every API name marked `// verify` in the sketch: DefaultCharacterAttributes names,
-      `PerkObject.SecondaryBonus`, the `ExplainedNumber` constructor and the `LimitMax` signature.
+- [ ] Check every API name marked `// verify` in the sketches: DefaultCharacterAttributes names,
+      `PerkObject.SecondaryBonus`, the `ExplainedNumber` constructor, `HeroDeveloper.TotalXp` visibility.
 
 ## Step 3: mission logic (DESIGN §5.1-2)
 
-- [ ] `IronfleshMissionLogic.OnAgentBuild`:
+- [ ] `AsymHpMissionLogic.OnAgentBuild`:
       - campaign: scale the Sandbox flat party-perk bonus by `BaseHP/100`;
+      - campaign: mark that the main hero got an agent in the current `MapEvent` (before the `IsHero` return);
       - custom battle: set troop HP from TroopCore.
 - [ ] Add it in `OnMissionBehaviorInitialize`.
 
 ## Step 4: campaign behaviour (DESIGN §5.2 rows 4, 5)
 
-- [ ] After character creation, set `MainHero.HitPoints = MaxHitPoints`.
 - [ ] On session launch and daily, clamp every living hero: `HitPoints = Min(HitPoints, MaxHitPoints)`.
-- [ ] Optional: top up all heroes once on a new campaign (DESIGN §6.10).
+- [ ] Full HP after character creation: done by the body behaviour at `i == 9` (Step 6).
+- [ ] Optional: top up all heroes once on a new campaign, after the body sweep (DESIGN §6.10).
+- [ ] Clear every static `Instance` in `OnGameEnd`.
 
-## Step 5: small Harmony fixes (optional)
+## Step 5: Veteran behaviour (DESIGN §4.3)
+
+- [ ] `IronfleshVeteranBehavior`: battle counter `Dictionary<string,int>` keyed by `Hero.StringId`
+      (`Ironflesh_Battles_v1`) plus the fractional-remainder dictionary (empty in v1). Remove both entries on
+      `HeroKilledEvent`.
+- [ ] Initial strengths: add `GetCustomStrength` per side on `OnPartyAddedToMapEventEvent`; drop the cache at
+      `MapEventEnded`; fall back to `StrengthRatio` when loaded mid-battle.
+- [ ] Honourable rule at `MapEventEnded`, per side:
+      - not an errand: only the raid **attacker** is excluded; forcing volunteers or supplies are excluded;
+      - `HasWinner` (losses count), casualty strength > 0, `E0 ≥ 3.0`, `D ≥ 0.5`;
+      - a siege assault side also counts when long (`SiegeStartTime.ElapsedDaysUntilNow` ≥ `SiegeLongDays` = 7) or gruesome (own casualties ≥ 25%
+        of own F0).
+- [ ] Hero filter: `Troops ∪ WoundedInBattle`; skip heroes wounded before the battle and `DiedInBattle`; main hero
+      only with the mission mark.
+- [ ] Display: "Battle difficulty: N (label)" at `MapEventStarted` and on the player's late join; post-battle
+      "Veteran battle counted: X -> Y" or "Battle not counted: <reason>".
+- [ ] Tuning log for every event: type, F0, E0, D, `StrengthRatio`, casualties, siege days and kill counters,
+      decision.
+- [ ] Seeding:
+      - `SeedAll` by age at `OnNewGameCreatedPartialFollowUpEndEvent`, and at `OnGameLoadedEvent` when the
+        `__seeded` sentinel is missing;
+      - main hero = 0 at `OnCharacterCreationIsOverEvent` `i == 0`;
+      - main hero on an existing save from `IStatisticsCampaignBehavior` (won + lost − villagesRaided), fallback to
+        the age seed;
+      - `HeroCreated` by age, `HeroComesOfAgeEvent` = 0.
+
+## Step 6: body snapshot behaviour (DESIGN §4.4)
+
+- [ ] `IronfleshBodyBehavior`: two `Dictionary<string,float>` (height01, build01) plus `_creationDone`.
+- [ ] Snapshot the main hero and every living hero at `OnCharacterCreationIsOverEvent` `i == 9`, then refill
+      main-hero HP. `HeroCreated` → pending → next `HourlyTickEvent`. Backfill on `OnGameLoadedEvent`. Remove on
+      `HeroKilledEvent`.
+- [ ] Height: native `GetParamsFromKey` → `HeightMultiplier`; managed decode as fallback, logged side by side;
+      `KeyPart8 == 0` → 0.5.
+
+## Step 7: Harmony body lock (DESIGN §4.4.4 #4)
+
+- [ ] Prefix on `CharacterObject.UpdatePlayerCharacterBodyProperties(BodyProperties, int, bool)` after creation:
+      keep Weight, Build, race and gender; copy height and body (`GroupId == 0`) key weights from the old key;
+      allow face and hair. Do not hide the Body tab.
+- [ ] Fallback if the key round trip is not exact: keep the old static key when height or body keys differ.
+
+## Step 8: small Harmony fixes (optional)
 
 - [ ] `PayForCrimeAction`: death chance from `HP/MaxHP` instead of `HP×0.01` (DESIGN §5.2 row 6).
 - [ ] `TownHorseRaceMissionController`: clamp rider Health to HealthLimit (DESIGN §5.2 row 7).
 
-## Step 6: decisions to make after playtesting
+## Step 9: decisions to make after playtesting
 
 - [ ] Autoresolve: add a `CombatSimulationModel` decorator, or not (DESIGN §5.2 row 9).
 - [ ] XP: normalise `CombatXpModel`, or keep Warband-like lower XP from peasants (DESIGN §5.2 row 10).
 - [ ] Healing: scale by MaxHP/100, or not (DESIGN §5.2 row 8).
 - [ ] WellBuilt (an Athletics perk, +5): keep it or drop it from HP.
 - [ ] Social "Presence" term: on or off.
+- [ ] Siege walls in D, judged from the logged `StrengthRatio` (DESIGN §4.3.2).
+- [ ] Underdog weight (`GreatOddsWeight` 1.5 above D 1.5): on or off.
+- [ ] Thresholds from the tuning log: `DMin`, `MinEnemyStrength`, `SiegeLongDays`, `SiegeGruesomeFrac`, label
+      cut-offs, B0/k2 and the seed rate (how often AI lords fight).
+- [ ] Gender normalisation of height, from the body log.
+- [ ] Optional soft cap on the veteran terms.
 - [ ] Optional MCM settings page for the constants.
+- [ ] v2: "downs" term (DESIGN §4.3.4).
 
 ## Test checklist
 
-- [ ] The encyclopedia or party tooltip shows the "Constitution" line.
+- [ ] The encyclopedia or party tooltip shows the "Constitution" and both "Veteran" lines; hero HP has no cap.
 - [ ] A looter agent has HealthLimit about 45, and a DADG knight about 75-80.
 - [ ] A hero wounded in battle writes back correctly, and the wounded flag follows 20%.
 - [ ] An old save loads with hero HP clamped.
 - [ ] Custom battle troops show formula HP.
 - [ ] With DADG on, plate absorption still applies (DADG combat log, `Integration.cs:7046-7071`).
+- [ ] "Battle difficulty: N (label)" prints at the start of the player's battle and on a late join.
+- [ ] Counted: lone player vs 6 looters; a lost battle; **defending a village at about 1:1**; a hard siege assault
+      (≥ 7 days or ≥ 25% own losses) even at D < 0.5.
+- [ ] Not counted, with the right reason: raiding a village (raid); big party vs 1-2 looters (too small or too
+      easy); surrender without fighting (no fighting); a main hero who stayed out of the mission.
+- [ ] The tuning log has a line for every AI event.
+- [ ] Save round-trip keeps battle counts and body snapshots. Adding Ironflesh to an existing save seeds the main
+      hero from the statistics. Removing Ironflesh leaves a loadable save.
+- [ ] A dead hero's entries are removed.
+- [ ] Body lock: after creation, V-key face and hair edits are kept, while height, build, weight, race and gender
+      are not changed. Ctrl+V paste is locked too.
+- [ ] Native and managed height agree for a sample of heroes; a new hero gets a snapshot within one in-game hour.
