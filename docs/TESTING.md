@@ -1,0 +1,538 @@
+# Ironflesh automated testing
+
+Status (2026-11-28): layer 1 (§1.1) is built and passes (97 tests, `dotnet test tests/Ironflesh.Tests`). Layer 2 is built: the module `tests/IronfleshTests` (§3 and the first tests of §5.1) and the runner `tools/Invoke-IronTest.ps1` (§4) compile and parse with 0 warnings, and the runner was exercised only with `-DryRun`. **Nothing of layer 2 has run in game yet**; the first real run (§4.1) is the next step. Campaign driving (`CampaignDriver`), saves, custom battles and `smoke_dadg` are design only. Claims come from the decompiled 1.5.7 code, the Bannerlord-RE kit-test harness, or a throwaway probe. Unverified points are marked **(unverified)**.
+
+Citation prefixes follow `DESIGN.md`. Files cited without a prefix have a unique name under `<RE>/out/decompiled`. Extra prefixes:
+
+| Prefix | Path |
+|---|---|
+| `KT/` | `<RE>/tools/kit-test/` (`Invoke-KitTest.ps1`, `README.md`, `src/Brd.KitTest/KitTestSubModule.cs`) |
+| `WS/` | `D:\steam\steamapps\workshop\content\261550\` |
+| `Logs/` | `C:\ProgramData\Mount and Blade II Bannerlord\logs\` |
+
+---
+
+## 1. Two layers
+
+- **Layer 1: offline unit tests.** These run with `dotnet test` and need no engine. They cover the pure formula functions, which take only primitive inputs. Cases are table-driven, and the expected values come from the `DESIGN.md` tables. They are fast and run on every build.
+- **Layer 2: in-game tests.** These launch the real game with an `IronfleshTests` module that drives it. They cover anything that needs `Game.Current`, `Campaign.Current`, `DefaultSkills`, models, missions or saves. They are slow (minutes), so run them before a commit or a release.
+- **Why the split.** `DefaultSkills` and `DefaultCharacterAttributes` read `Game.Current`, which is null offline (`DefaultSkills.cs:43-45`, `DefaultCharacterAttributes.cs:19`). `new DefaultCharacterDevelopmentModel()` throws at `Campaign.Current.Options` (`DefaultCharacterDevelopmentModel.cs:75-79,102`). As a result, `AsymHpCharacterStatsModel.MaxHitpoints` throws offline through `TroopCore` → `BestMelee` → `DefaultSkills`. The probe asserts this throw.
+
+### 1.1 Offline layer
+
+**Feasibility (probed).**
+- `dotnet test` (SDK 10.0.400) builds and runs a net472 xUnit project that loads the real game DLLs. The adapter reports "64-bit .NET Framework 4.8.4811.0".
+- The probe has 16 tests: 13 pass and 3 fail as expected (two `Game.Current` reads, one `Campaign.Current.Options` read).
+- Probe location: `%TEMP%\ifl_probe` (temporary).
+
+**What works without the engine:**
+- `MathF.Clamp` and `MathF.Round(float)`. `Round` is `(int)Math.Round(f)`, which rounds halves to even (`MathF.cs:154-157`).
+- `new TextObject(string)` (`TextObject.cs:68-73`).
+- `ExplainedNumber`: `Add`, `LimitMin` and `ResultNumber` (`ExplainedNumber.cs:197-209`).
+- `new CharacterObject()` and `new BasicCharacterObject()`, but not `GetSkillValue` (`CharacterObject.cs:331-334,676-681`).
+- The `AsymHp` static constructor.
+- `new AsymHpCharacterStatsModel()` and its forwarding to a fake base model. `CharacterStatsModel` has exactly 4 abstract members.
+
+**Traps:**
+- `TextObject.ToString()` swallows every exception and returns `"Error at id: …"` (`TextObject.cs:180-188`). A test that only checks "does not throw" proves nothing, so assert the exact string.
+- `new Hero().GetAttributeValue` was only probed with a null key. Real keys need `DefaultCharacterAttributes` (`CS/Hero.cs:1289-1295`).
+- `Game.Current`'s setter is internal and raises `OnGameCreated` (`Game.cs:77-84`). Do not fake it.
+- `MightyBlowShare`, `HeroCore(Hero)` and `BestMelee` are not offline-capable (`src/Ironflesh/AsymHp.Game.cs`).
+- CampaignSystem was not searched for `DllImport`/`extern` **(unverified)**.
+
+**Refactor (done):**
+- `AsymHp` is split into `AsymHp.Math.cs` (constants and pure functions) and `AsymHp.Game.cs` (adapters, providers, `MightyBlowShare`). It is one `internal static partial class`, so the constants stay in one place (AGENTS.md rule).
+- Pure signatures:
+  - `TroopCore(int level, int melee)`
+  - `HeroCore(level, vigor, endurance, bestMelee, leadership, body, social, presence)` (social is added only when `presence` is true)
+  - `HeroPerkShare`, `VeteranXp`, `VeteranBattles`
+  - `BodyTerm(h, b, w)`, `WoundedLimit`
+  - `Difficulty`, `TroopPower`, `HeroPower`
+
+  They do not clash with the existing `TroopCore(BasicCharacterObject)`, `HeroCore(Hero)` and `BodyTerm(Hero)` overloads. For a hero, `CharacterObject.Level` returns `HeroObject.Level` (`CS/CharacterObject.cs:196-203`).
+- `StrengthSmoothing = 10` and `DCap = 10` are in `AsymHp.Math.cs` because `Difficulty` needs them. Step 5 adds `BattleRule.Evaluate(BattleFacts)` with `DMin = 0.5`, `MinEnemyStrength = 3` and `MinCasualtyStrength = 0` (DESIGN.md:665).
+- Optional: move the `ExplainedNumber` assembly in `MaxHitpoints` into a pure helper. The "Constitution" and "Perks (scaled)" lines would then be testable offline. Until then they belong to layer 2.
+
+**Test project (`tests/Ironflesh.Tests/Ironflesh.Tests.csproj`):**
+- Targets net472 and is added to `Ironflesh.slnx`.
+- Uses a `ProjectReference` to `src/Ironflesh/Ironflesh.csproj` (works; the probe had used a copied DLL via HintPath). Building it also builds Ironflesh into `Module/bin/Win64_Shipping_Client`, which is harmless: only `Ironflesh.dll` and `.pdb` land there.
+- Uses the same `GameDir` property. References Library, Localization, Core, CampaignSystem, ObjectSystem, SaveSystem **and MountAndBlade** with `Private=true`. Without MountAndBlade, anything touching `IronfleshSubModule` or `Assembly.GetTypes()` fails.
+- Packages (all in the local NuGet cache): `Microsoft.NET.Test.Sdk 18.12.0`, `xunit 2.9.3`, `xunit.runner.visualstudio 3.1.5`.
+- Ironflesh has `<InternalsVisibleTo Include="Ironflesh.Tests" />` in its csproj, because `AsymHp` is internal.
+- Run with `dotnet test tests/Ironflesh.Tests`. `deploy.ps1` copies only `Module/` (lines 14, 39-45), so tests are never deployed.
+
+**Cases (all recomputed independently):**
+- **`TroopCore(level, melee)`**, the 16 table values:
+  - (1,20) 39 · (6,40) 45 · (6,45) 45 · (6,55) 46
+  - (11,40) 48 · (6,65) 48 · (6,100) 52 · (12,90) 54
+  - (16,120) 61 · (21,150) 67 · (26,190) 75 · (36,145) 76
+  - (26,205) 77 · (36,180) 80 · (31,200) 80 · (31,240) 85
+  - Edge cases: (0,0) 36; (30,300) 90, the cap from `TroopMax` (`AsymHp.Math.cs`); (25,180) 73.5 → 74; (24,180) 72.9 → 73.
+  - Add `MathF.Round(72.5f) == 72`. 73.5 → 74 does not tell half-to-even apart from away-from-zero; only 72.5 does.
+- **`HeroCore`** (body 0):
+  - New player: 49.267 → 49.
+  - Mid player: 67.067 + 15 × 0.5 = 74.567 → 75.
+  - DADG lord: 72.9 → 73 (troop floor wins).
+  - Maxed fighter: core 91 → HP 107 at every level, including L62.
+  - Maxed player: 95 → 111. With Presence on: 105 → 121.
+  - `HeroPerkShare(10, 15)` = 0.
+- **Level XP totals** (loop from `DefaultCharacterDevelopmentModel.cs:81-92`):
+
+  | Level | Total XP | `VeteranXp` |
+  |---|---|---|
+  | 1 | 1 | 0.0001 |
+  | 5 | 12,209 | 1.017 |
+  | 10 | 79,784 | 3.432 |
+  | 14 | 225,940 | 5.358 |
+  | 24 | 1,842,002 | 9.680 |
+  | 25 | 2,234,392 | 10.089 |
+  | 30 | 5,758,047 | 12.098 |
+  | 40 | 36,510,511 | 16.036 |
+  | 50 | 227,181,147 | 19.938 |
+  | 62 | 2,027,685,990 | 24.612 |
+
+  Also `VeteranXp(int.MaxValue)` = 24.734, and a negative input gives 0.
+- **`VeteranBattles`:** 0 → 0, 50 → 4.992, 60 → 5.453, 300 → 9.984, 1000 → 13.631, 3000 → 17.013.
+- **Hero totals:**
+  - L24 lord 88.03; L25 lord 89.04; maxed L30 133.08; L40 140.67.
+  - L62, 3000 battles, Presence on: **162.75 with TotalXp = `int.MaxValue`** (DESIGN table line 281), or 162.62 with the L62 total. Each test must name which input it uses.
+  - With body +11: 173.75.
+- **Strength:** `TroopPower(1)` 0.66, `TroopPower(3)` 1.30, `HeroPower(1)` 0.99, `HeroPower(20)` 3.84, `HeroPower(30)` 5.40.
+- **`Difficulty(E0, F0)`** (inputs from the DESIGN §4.3.2 worked examples: L1 hero 0.99, looter/recruit 0.66, tier 3 1.30): (3.96, 0.99) 1.2702 · (13.2, 0.99) 2.1110 · (3.96, 7.59) 0.7936 · (13.2, 26.99) 0.6272 · (0.66, 0.99) 0.9700 · (6.6, 78) 0.1886 · (13.2, 260) 0.0859 · (6.6, 650) 0.0252 · (130, 780) 0.1772 / (780, 130) 5.6429, and the cap of 10. Tolerance is 1e-4. (Corrected 2026-11-28: the lord side was listed as 5.643, but 790/140 = 5.642857 is outside 1e-4 of it. The tier-3 F0 of the 20-troop case is 26.99, player included; with 27 it would be 0.6270.)
+- **`BodyTerm`** (build 0.2 / 0.5 / 0.8): short −6.6 / −3.6 / −0.6, average −3 / 0 / +3, tall +0.6 / +3.6 / +6.6, extremes ∓11 (DESIGN.md:723).
+- **`WoundedLimit`:** 42 → 8, 111 → 22, 133 → 27, 1 → 1.
+- **Decorator with a fake base model:**
+  - `MaxCharacterTier`, `GetTier` and `WoundedHitPointLimit` (with `ScaledWoundedLimit = false`) forward to the base model.
+  - `MaxHitpoints` offline must throw. This documents the boundary; the real value is tested in layer 2.
+
+---
+
+## 2. Launching the game
+
+### 2.1 Recommended path
+
+- Start `Game/bin/Win64_Shipping_Client/Bannerlord.exe` directly. Steam must be running and the working directory must be `bin\Win64_Shipping_Client`.
+- **Why the working directory matters.** `Starter.Library.Program.Main` loads `TaleWorlds.DotNet.dll` by relative path (Program.cs:36). It joins args and calls `MBDotNet.WotsMainDotNet` (:42-48, 67). On failure it writes `starter_log.txt` and returns 25 (:29, 58, 65).
+- **Arguments:** `/singleplayer _MODULES_*A*B*...*_MODULES_`.
+  - This is the exact format the launcher builds: `GameTypeArgument + " " + ModuleListCode + ContinueGameArgument` (`LauncherUI.cs:46`, `LauncherVM.cs:70,81`, `LauncherModsVM.cs:27-40`).
+  - The list is parsed by `Utilities.GetCommandLineModuleNames()` (`Utilities.cs:302-318`) and `GetModulesNames()` (:240-243).
+- **Proven so far.** Kit-test ran this path with official modules plus one local module. Logs `rgl_log_7964` and `watchdog_log_7964` show a clean `Managed Interface deleted.` (KT/Invoke-KitTest.ps1:149-153).
+- **Not proven.** No logged run on this machine passed a workshop Id such as `Bannerlord.Harmony`. Workshop loading by Id rests on code reading only **(unverified)**.
+- **Do not:**
+  - edit `LauncherData.xml`, which only the launcher's `UserDataManager` reads (`UserDataManager.cs:12,30`);
+  - use Steam `-applaunch`, because the managed launcher shows its UI unless `/runtest` is set (Launcher Program.cs:46-55, 98-100), and Steam's argument prompt is **(unverified)**;
+  - use `/runTest` (2.4);
+  - use `/continuegame`, which loads `LatestSaveGameName` (`SBV/SandBoxViewSubModule.cs:253-280`).
+
+### 2.2 Module list and order
+
+**How the engine loads the list:**
+- `Module.Initialize` (`MB/Module.cs:252-280`) runs `ProcessApplicationArguments` (257), then `LoadPlatformServices` (261-264), then `InitializeModules` (266), then `LoadSubModules` (271-272).
+- `InitializeModules` (`ModuleHelper.cs:101-139`) matches Ids case-insensitively, in command-line order. It skips missing Ids silently (:120-130).
+- There is no managed dependency or version check (apart from a NavalDLC check, 110-117). Load order is the command-line order, so the runner must write it correctly.
+- Physical modules come before workshop modules when an Id exists in both.
+
+**Vanilla order.** Harmony goes first. Its `ModulesToLoadAfterThis` lists Native, SandBoxCore, Sandbox, StoryMode and CustomBattle (WS/2859188632/SubModule.xml:13-19). `GetDependentModulesOf` (`ModuleHelper.cs:268-281`) therefore sorts it ahead of Native.
+
+**Profiles:**
+
+| Profile | Module string |
+|---|---|
+| `default` | `_MODULES_*Bannerlord.Harmony*Native*SandBoxCore*CustomBattle*Sandbox*StoryMode*Ironflesh*IronfleshTests*_MODULES_` |
+| `dadg` | `_MODULES_*Bannerlord.Harmony*Bannerlord.UIExtenderEx*Native*SandBoxCore*CustomBattle*Sandbox*StoryMode*DellarteDellaGuerra*Ironflesh*IronfleshTests*_MODULES_` |
+
+Ironflesh comes after DADG so that its `OnGameStart` wraps DADG's models (AGENTS.md).
+
+**Workshop modules on this machine:**
+
+| Folder | Id | Version |
+|---|---|---|
+| 2859188632 | `Bannerlord.Harmony` | v2.4.2.248 |
+| 2859222409 | `Bannerlord.UIExtenderEx` | v2.13.3 |
+| 2859232415 | `Bannerlord.ButterLib` (needs `BLSE.AssemblyResolver`) | v2.12.0 |
+| 2859238197 | `Bannerlord.MBOptionScreen` | v5.13.1 |
+
+**DADG (`dadg` profile):**
+- DADG requires UIExtenderEx **v3.0.3** and NavalDLC v1.3.7 (DADG/SubModule.xml:12-19). The installed UIExtenderEx is v2.13.3, and NavalDLC is not installed.
+- The managed loader will not block DADG, but whether DADG's code works in this setup is **(unverified)**.
+- `DellarteDellaGuerra.Integration.cs` references UIExtenderEx, so always include it with DADG.
+- Keep `dadg` disabled until UIExtenderEx v3.0.3+ is installed. DADG has never been run directly.
+
+### 2.3 Steam and workshop discovery
+
+- `LoadPlatformServices` loads `TaleWorlds.PlatformService.Steam.dll` (`Module.cs:812-862`).
+- `SteamPlatformServices.Initialize` needs `SteamAPI.Init()`, then registers `SteamModuleExtension` (`SteamPlatformServices.cs:98-114`).
+- The extension enumerates **subscribed** items only (`SteamModuleExtension.cs:16-30`), and `GetPlatformModules` reads their SubModule.xml files (`ModuleHelper.cs:433-467`).
+- So Steam must be running and the items must be subscribed. `steam_appid.txt` (261550) is already in `bin\Win64_Shipping_Client`.
+- The native engine also scans workshop folders itself (rgl_log_7964 ~lines 16-44). How it finds them is **(unverified)**.
+
+### 2.4 Why not `/runTest`
+
+- `TestContext.RunTestAux` dereferences `TestCommonBase.BaseInstance` (`TestContext.cs:23`). Nothing derives from `TestCommonBase`, and nothing assigns `_baseInstance` (`TestCommonBase.cs:31,61-64`), so it throws a `NullReferenceException`.
+- When native code calls `Module.RunTest` is **(unverified)**. Its only caller is `CoreCallbacksGenerated.Module_RunTest`, line 1135.
+- `AsyncRunner` runs on a separate thread (`TestContext.cs:56-66`), which is unsafe for game calls.
+- The reports disagree on whether `/runTest` skips platform services, and with them workshop modules:
+  - `TestModeEnabled` is assigned at `Module.cs:280`, after the check at 261.
+  - The only other setter is `TestContext.RunTestAux` (:24).
+  - So on the managed side the skip does not happen at startup, unless native code calls `RunTest` first **(unverified)**.
+- The NRE alone rules `/runTest` out.
+
+### 2.5 Intro, splash and focus
+
+- **Splash video.** It plays on the first main-menu entry and is skipped only when a file is missing or a debugger is attached (`Module.cs:663-687`). There is no command-line skip, so the runner waits it out. Main menu was measured at 25-64 s after module load (KT/README).
+- **Campaign intro video.** Outside development mode, `SandBoxGameManager.OnLoadFinished` pushes it, with `LaunchSandboxCharacterCreation` as the delegate (`SandBoxGameManager.cs:113-131,163-167`). Two ways past it:
+  - Read the protected `_videoPlayerView` from `ScreenManager.TopScreen as VideoPlaybackScreen` by reflection and call `StopVideo()`. On the next frame the screen calls `OnVideoFinished()` once (`VideoPlaybackScreen.cs:11-13,29-36`). Do not call `VideoPlaybackState.OnVideoFinished()` (:40-44) directly: it would fire twice **(unverified at runtime)**.
+  - Or subclass `SandBoxGameManager`, which is not sealed (:19), and override `OnLoadFinished` **(unverified at runtime)**.
+- **Focus loss.** `StopGameOnFocusLost=True` (BannerlordConfig.txt:31) pauses the map and missions (`MapScreen.cs:509`, `MissionGauntletSingleplayerEscapeMenu.cs:69`). Set `BannerlordConfig.StopGameOnFocusLost = false` in memory (as `ManagedOptions.cs:370` does) and never call `Save()`.
+- **Display.** Kit-test switches `display_mode` to 1 (1280x720 windowed) and restores it afterwards. The current value is `display_mode = 0`.
+
+### 2.6 Trigger
+
+- `ProcessApplicationArguments` ignores unknown tokens (`Module.cs:337-426`). Native handling of unknown tokens is **(unverified)**, so do not add custom args.
+- Use an environment variable `IRONFLESH_TEST_JOB=<abs path to job.txt>`, inherited through `Process.Start`. Without it, `IronfleshTests` does nothing. This makes an accidental deploy harmless.
+- No managed switch runs console commands at startup. The only hook, `GameStateManager.StateActivateCommand`, is set only by the CPU benchmark (`CPUBenchmarkMissionLogic.cs:1119,1133`). Call APIs directly.
+
+---
+
+## 3. `IronfleshTests` module
+
+### 3.1 Layout
+
+```
+tests/IronfleshTests/
+  IronfleshTests.csproj         net472, GameDir, Private=false refs (Core, Library, Localization, Engine,
+                                MountAndBlade, CampaignSystem, ObjectSystem, SaveSystem, SandBox, SandBox.View,
+                                MountAndBlade.CustomBattle, ScreenSystem), ProjectReference Ironflesh (Private=false)
+  Module/SubModule.xml
+  src/IronfleshTestsSubModule.cs   entry points, step runner
+  src/Runner/Step.cs               Step / StepResult / ITest
+  src/Runner/ResultWriter.cs       JSON-lines writer, done marker
+  src/Driver/MenuDriver.cs         new campaign, load save, custom battle, EndGame, quit
+  src/Driver/CreationDriver.cs     video skip, character creation
+  src/Driver/CampaignDriver.cs     time skip, battles, save
+  src/Tests/*.cs                   one class per test
+```
+
+Model the module on kit-test (KT/src/Brd.KitTest/KitTestSubModule.cs). Assembly locations (checked 2026-11-28): `TaleWorlds.ScreenSystem.dll` in `bin\Win64_Shipping_Client`, `SandBox.View.dll` in `Modules\SandBox\bin\...`, `TaleWorlds.MountAndBlade.CustomBattle.dll` in `Modules\CustomBattle\bin\...`.
+
+**As built (2026-11-28, not yet run in game):**
+- References, all `Private=false`: CampaignSystem, Core, DotNet (the compiler needs it for `MBSubModuleBase`'s base type), Engine, Library, Localization, MountAndBlade, ObjectSystem, SaveSystem, ScreenSystem, Newtonsoft.Json and SandBox. SandBox.View and CustomBattle are not referenced yet; the video skip uses reflection only.
+- The `ProjectReference` to Ironflesh has `Private=false`. Only `IronfleshTests.dll`/`.pdb` land in `tests/IronfleshTests/Module/bin/Win64_Shipping_Client`.
+- Ironflesh has `<InternalsVisibleTo Include="IronfleshTests" />`, so the in-game tests call the same pure `AsymHp` functions as layer 1.
+- Files:
+  - `src/IronfleshTestsSubModule.cs`;
+  - `src/Runner/{Job,Step,RunContext,ResultWriter,TestRunner}.cs` (the context class is called `RunContext` because `TaleWorlds.Library.TestContext` exists);
+  - `src/Driver/{MenuDriver,CreationDriver}.cs`;
+  - `src/Tests/` with `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`, `wounded_limit_vanilla`, plus the `GameAccess` helper.
+
+  `CampaignDriver` is not written yet.
+- Plan order:
+  1. Wait for the menu.
+  2. Run the `None` tests.
+  3. Start a new campaign and run character creation.
+  4. Run the `NewCampaign` tests.
+  5. Write the summary line and the done marker.
+  6. `EndGame`, then wait for the menu.
+  7. `QuitGame`.
+
+  A failed setup marks its tests as not run (failed), and its teardown still runs.
+- Line kinds beyond §3.8: `loaded`, `plan`, `stage`, `test_start`, `test_end`, and `info` (which never fails). The summary also carries `harness_errors` (setup or teardown failures, unknown test names, global timeout) and `pass`.
+- `SubModule.xml` lists Harmony as optional, because the module only checks that Harmony loaded.
+
+### 3.2 SubModule.xml
+
+- Id `IronfleshTests`. It depends on Native, SandBoxCore, Sandbox and `Ironflesh` (v1.5.7); `Bannerlord.Harmony` is optional because the module only checks that it loaded. CustomBattle is added when the custom-battle tests exist.
+- It has one `SubModule` entry: `IronfleshTests.dll` / `IronfleshTests.IronfleshTestsSubModule`.
+- The launcher does not matter here, because load order is the command-line order (2.2).
+
+### 3.3 Entry points
+
+- **`OnSubModuleLoad`:** read `IRONFLESH_TEST_JOB`. If it is set, parse `job.txt` (`result_file`, `done_file`, `tests=`, `profile=`, `timeout_s=`). Open the result writer and write `{"event":"loaded"}`.
+- **`OnInitialState`** (`MBSubModuleBase.cs:109`, called from `Module.cs:689-717`):
+  - It fires again every time the main menu becomes root, including after `EndGame` (`Module.cs:452-462`).
+  - Guard it. On the first call, set `StopGameOnFocusLost = false` and `_atMenu = true`. On later calls, only set `_atMenu = true`. This is the same idea as SandBoxView's `_latestSaveLoaded`.
+  - Never start a game here. Kit-test starts one from the tick (KT/KitTestSubModule.cs:58,86,131).
+- **`OnApplicationTick(float dt)`** (`MBSubModuleBase.cs:40`, called on the main thread from `Module.cs:472-474`) runs the step runner.
+- **`OnBeforeMissionBehaviorInitialize(Mission)`** (`MBSubModuleBase.cs:105`) adds a probe `MissionBehavior`.
+  - Do not use `OnMissionBehaviorInitialize`. Behaviours added there miss `OnBehaviorInitialize`, because it runs after that loop (`Mission.cs:3369-3383`).
+
+### 3.4 Step runner and registry
+
+- **Registry.** Each `ITest` has a `Name`, a `Setup` (`NewCampaign`, `LoadSave(name)`, `CustomBattle`) and an ordered list of `Step`s. A step is a `Func<StepResult>` returning `Continue`, `Done`, `Fail(msg)` or `Wait(seconds)`. The job's `tests=` field picks which tests run.
+- **Tick loop.** The runner calls the current step once per frame.
+- **Exceptions.** Wrap every step call in try/catch. An exception from `OnApplicationTick` reaches native code with no managed catch: `LibraryCallbacksGenerated.cs:172` → `Managed.cs:271-282` → `CoreManaged.cs:107-110` → `Module.cs:428-476`. No `UnhandledException` handler exists in game code. On an exception, write a `fail` line and go to the teardown step.
+- **Timeouts.** Each step has its own timeout, and each test has a total timeout.
+- **async.** `async`/`await` without `ConfigureAwait(false)` is safe on the main thread. `Module` ticks a `SingleThreadedSynchronizationContext` (`Module.cs:444-446,468`). Never use `Task.Run`.
+- **Cleanup.** Teardown steps (delete saves, `EndGame`) always run, even after a failure.
+
+### 3.5 Starting a game
+
+**New sandbox campaign** (at the main menu, `_atMenu` set):
+```csharp
+MBGameManager.StartNewGame(new SandBoxGameManager(
+    () => new Campaign(CampaignGameMode.Campaign, new AdvancedStartOptionsData())));
+```
+- Signatures: `MBGameManager.cs:46-52`, `Campaign.cs:563`, `AdvancedStartOptionsData.cs:17`, `SandBoxGameManager.cs:39`.
+- `CampaignOptions` dereferences the options, so they must not be null (`CampaignOptions.cs:223-228`).
+- Do not call vanilla `SandBoxViewSubModule.StartGame()`. It may open the advanced-start UI and return (`SBV/SandBoxViewSubModule.cs:287-299`). Whether 1.5.7 builds a non-empty options list is **(unverified)**.
+- StoryMode would use `CampaignStoryMode` instead (`SM/StoryModeViewSubModule.cs:96-105`).
+
+**Seed:**
+- Add `new AdvancedStartData<uint>("Seed", category, value)` through `AdvancedStartOptionsData.AddData`. The effective value is `value ^ 0x9E3779B1` (`AdvancedStartOptionsExtensions.cs:82-90`, `AdvancedStartData.cs:11`).
+- The category string, and whether this makes `MBRandom` deterministic, are **(unverified)**.
+
+**Character creation:**
+1. Skip the intro video (2.5).
+2. Wait for `GameStateManager.Current.ActiveState is CharacterCreationState`. `OnStateActivated` has already called `NextStage()` once.
+3. Set the culture with `SetSelectedCulture(GetCultures().First(...), manager)` (`CharacterCreationContent.cs:114-121,131`) before the final stage. `ApplyFinalEffects` → `ApplyCulture` uses it.
+4. Call `NextStage()` once per frame (`CharacterCreationManager.cs:88-105`). The last call runs `ApplyFinalEffects` and `FinalizeCharacterCreationState` → `CleanAndPushState(MapState)` (`CharacterCreationState.cs:48-57`).
+
+Notes and fallback:
+- `SetMainHeroInitialStats` sets `Hero.MainHero.HitPoints = 100` (`CharacterCreationContent.cs:41-44,138-148`).
+- The hero name is never set if the name stage is skipped **(unverified result)**.
+- UI null-refs during scripted stages are **(unverified)**. If they happen, use a fixture save made once by hand with the `default` profile.
+
+**Campaign ready check:**
+- Use `ActiveState is MapState && Campaign.Current.GameStarted && MBGameManager.Current.IsLoaded` (`Campaign.cs:128,859-861`).
+- `OnCharacterCreationIsOverEvent` is `IMbEvent<int>` and fires 10 times, `i = 0..9` (`CampaignEvents.cs:609,1465-1470`). Act only at `i == 9`.
+
+**Load a named save** (from the main menu only):
+```csharp
+var r = MBSaveLoad.LoadSaveGameData(name);   // null => Fail
+MBSaveLoad.OnStartGame(r);
+MBGameManager.StartNewGame(new SandBoxGameManager(r));
+```
+- Citations: `MBSaveLoad.cs:107-118`, `SandBoxGameManager.cs:45`.
+- When loading finishes, the game pushes `MapState`, fires `OnGameLoadFinished` and sets `TimeControlMode = Stop` (`SandBoxGameManager.cs:132-158`, `MapState.cs:170-181`).
+- Do not use `SandBoxSaveHelper.TryLoadSave`. It can open modal dialogs on a module mismatch, a disabled save or a load failure (`SandBoxSaveHelper.cs:45-135`).
+- Do not use the in-game `SavedGameVM` path. Its `PopScreen` would pop `MapScreen` **(unverified)**.
+
+**Custom battle:**
+1. Call `MBGameManager.StartNewGame(new CustomGameManager())` (`CustomBattleProvider.cs:9-12`). Wait for `CustomBattleState` (`CustomGameManager.cs:48-53`).
+2. Build each side with `new CustomBattleCombatant(TextObject, BasicCultureObject, Banner, BattleEnvironment)`, `AddCharacter` and `SetGeneral` (`CustomBattleCombatant.cs:39,49,57`).
+3. Set `Side`, and add the player character to the player side, as `CustomBattleHelper.cs:202-210` does. `PrepareBattleData` does neither.
+4. Call `PrepareBattleData(...)` (16 parameters, `CustomBattleHelper.cs:151`), with a non-`"Siege"` game type, scene `battle_terrain_029` (`CustomBattleData.cs:17`) and season `"summer"`.
+5. Call `CustomBattleHelper.StartGame(data)` (:79-87).
+
+Whether `looter` resolves through `Game.Current.ObjectManager` in a CustomGame is **(unverified)**.
+
+**Deployment and agents:**
+- Wait for `DeploymentHandler.OnPlayerSideDeploymentReady` (`DeploymentHandler.cs:20,49-56`), then call `FinishDeployment()` (:63-66). Check with `Mission.IsDeploymentFinished` (`Mission.cs:1131`).
+- Agent hooks: `OnAgentBuild` (`MissionBehavior.cs:61`), `OnAgentHit` (:73), `OnAgentRemoved` (:85), `OnMissionTick` (:150).
+- End with `Mission.EndMission()` (`Mission.cs:4044`). `MissionState` then pops back to `CustomBattleState` (`MissionState.cs:109-114`).
+
+### 3.6 Advancing time and triggering battles
+
+**Time:**
+- Set `Campaign.Current.SpeedUpMultiplier` (`Campaign.cs:377`, default 4, no clamp). The cheat clamps it to 15 (`CampaignCheats.cs:2602`).
+- Set `TimeControlMode = UnstoppableFastForward`. Check `TimeControlModeLock` first, because the setter is ignored while it is set (`Campaign.cs:362-374`).
+- Rate: about `80 / SpeedUpMultiplier` real seconds per game day. This is derived from `Campaign.cs:810-842` and `MapTimeTracker.cs:49-53`, not measured.
+- Time advances only while `MapState` ticks (`MapState.cs:131-168`).
+- Never fire `DailyTickEvent` by hand. The work is spread through `CampaignPeriodicEventManager` (`Campaign.cs:913,919`).
+- Observe progress with `DailyTickEvent` / `HourlyTickEvent` (`CampaignEvents.cs:827,845`).
+
+**AI vs AI battle:**
+1. Spawn with `BanditPartyComponent.CreateLooterParty(...)` (:111).
+2. Start with `StartBattleAction.ApplyStartBattle(attacker, defender)` (:107). The factions must be at war, or `MapEvent.Update` ends it diplomatically (`MapEvent.cs:767-769`).
+3. Wait for `MapEventEnded` (`CampaignEvents.cs:781`).
+
+**Player battle:**
+- Start with `EncounterManager.StartPartyEncounter(PartyBase, PartyBase)` (:50).
+- A capture win uses `SetOverrideWinner(side)` (`MapEvent.cs:825`) + `PlayerEncounter.Update()` (:998) + `PlayerEncounter.Finish(true)` (:849).
+- `PlayerEncounter.Battle` may be null right after the encounter starts **(unverified)**.
+- Aftermath menus are **(unverified)**.
+- "Send troops" needs the simulation UI (`MenuHelper.cs:437-461`), so it is not usable.
+
+**Wounding without a battle:** `PartyBase.AddToMemberRosterElementAtIndex(i, 0, woundedDelta)` (`PartyBase.cs:881`) and `Hero.Heal(int, bool)` (`CS/Hero.cs:1614`), as the cheat does (`CampaignCheats.cs:972-993`).
+
+### 3.7 Save and reload
+
+**Save:**
+- Call `Campaign.Current.SaveHandler.SaveAs("ironflesh_test_<run>")`. It only queues the save (`SaveHandler.cs:61-64`).
+- `SaveTick` runs only from `MapState.OnTick` (`MapState.cs:131-134`, `SaveHandler.cs:84-122`), so `MapState` must stay active.
+- Wait for `OnSaveOverEvent(bool ok, string name)` (`CampaignEvents.cs:1033`) and **assert `ok`**. `SaveLimitReached` writes nothing and reports `false` (`MBSaveLoad.cs:182-186`).
+
+**Reload:**
+1. Call `MBGameManager.EndGame()` (`MBGameManager.cs:166-190`). With a mission running it goes through `EndMission`, then `MissionState` calls `CleanStates` (`MissionState.cs:109-114`).
+2. Wait for `_atMenu`.
+3. Load by name (3.5).
+
+**Cleanup:** call `MBSaveLoad.DeleteSaveGame(name)` (`MBSaveLoad.cs:199`, returns `bool`) in teardown, even after a failure.
+
+**Side effect:** a successful save sets `LatestSaveGameName` and calls `BannerlordConfig.Save()` (`SandBoxSaveManager.cs:18-24`). The runner restores the config afterwards (4).
+
+### 3.8 Results, done marker, quit
+
+**Result file:**
+- One JSON object per line in `result_file`, an absolute path under `D:\Reverse Engineer\Ironflesh\out\test-runs\<run>\` given in `job.txt`. Flush after every line.
+- Use `Newtonsoft.Json.dll`, which ships in `bin\Win64_Shipping_Client`.
+- Line shape:
+  ```
+  {"t":12.3,"event":"result","test":"troop_hp_fresh","case":"looter","expected":45,"actual":45,"pass":true}
+  {"event":"fail","test":"...","step":"...","msg":"...","exception":"..."}
+  {"event":"summary","passed":N,"failed":M}
+  ```
+- Also call `Debug.Print(..., logLevel)` (`Debug.cs:155`) so lines show up in `rgl_log`. When rgl is flushed is **(unverified)**, so the JSON file is the source of truth.
+
+**Done marker.** After the summary line, write `done_file`, containing `PASS` or `FAIL`.
+
+**Quit:**
+- Call `Utilities.QuitGame()` (`Utilities.cs:421-424`), as kit-test does (KT/KitTestSubModule.cs:140).
+- From inside a game, use `EndGame()` first and wait for the menu, or `Module.CurrentModule.ShutDownWithDelay(reason, s)` (`Module.cs:1475-1493`).
+- Exit-code APIs exist but are untested **(unverified)**: `Utilities.ExitProcess(int)` (:426-429), `Utilities.DoDelayedexit(int)` (:781-784), and the internal `Debug.DoDelayedexit` that the engine harness uses (`Debug.cs:135`, `TestContext.cs:125`).
+- Use `Environment.Exit` only as a last resort.
+
+---
+
+## 4. Runner script (`tools/Invoke-IronTest.ps1`)
+
+Modelled on KT/Invoke-KitTest.ps1.
+
+1. **Build.** Run `dotnet build` for `src/Ironflesh` and `tests/IronfleshTests`. Run `dotnet test tests/Ironflesh.Tests` first and stop if it fails.
+2. **Deploy.**
+   - Copy `Module/` to `Game/Modules/Ironflesh` (as `deploy.ps1` does) and the test module to `Game/Modules/IronfleshTests`. Both are our own folders (AGENTS.md).
+   - Retry the DLL copy for up to 60 s while a previous process holds the DLLs, as kit-test does.
+3. **Preflight.**
+   - Fail if `Bannerlord` is already running.
+   - Check that Steam is running.
+   - For `dadg`, refuse to run unless UIExtenderEx ≥ v3.0.3 is installed.
+4. **Config (with the user's approval).**
+   - Back up `BannerlordConfig.txt` and `engine_config.txt`.
+   - Set `AutoSaveInterval=-1`. This is **mandatory**. `SaveHandler.TryAutoSave` runs on wall-clock minutes while time runs (`SaveHandler.cs:50,66-76`) and overwrites the user's autosave slots 1-3 (`MBSaveLoad.cs:40-73,162-168`). `SandBoxSaveManager.cs:8-11` reads that setting.
+   - Set `display_mode = 1`.
+5. **Job.** Create `out/test-runs/<yyyyMMdd-HHmmss>/` and write `job.txt` into it.
+6. **Launch.**
+   ```powershell
+   $bin = Join-Path $GameDir 'bin\Win64_Shipping_Client'
+   $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $bin 'Bannerlord.exe'),
+          "/singleplayer $moduleString")
+   $psi.WorkingDirectory = $bin
+   $psi.UseShellExecute  = $false
+   $psi.EnvironmentVariables['IRONFLESH_TEST_JOB'] = $jobPath
+   $proc = [Diagnostics.Process]::Start($psi)
+   ```
+   Note the newest `Logs/rgl_log_*.txt` and the crash folder listing before launch.
+7. **Wait.** Poll for `done_file`, process exit, or the timeout (default 15 min, set per profile). A message box (`Module.cs:892-897,941-944,950-951`; `ModuleHelper.cs:113,448,462`) blocks the game forever, so the timeout is mandatory.
+8. **Timeout or hang.** Kill `Bannerlord`, then the `Watchdog` process, filtered on `Path` under `$GameDir` so an unrelated process is never killed.
+9. **Collect** into the run folder:
+   - the result file;
+   - the new `rgl_log_<pid>`, `rgl_log_errors_<pid>` and `watchdog_log_<pid>` (guard with `Test-Path`, since no log exists if startup failed);
+   - any new dump under the watchdog's `...\crashes` folder;
+   - `starter_log.txt` if present.
+
+   Clean-exit check: `Final_cleanup...` … `Managed Interface deleted.` in rgl, and `EXIT_PROCESS_DEBUG_EVENT occurred. Detaching...` in the watchdog log (rgl_log_16588:3119/3131, watchdog_log_7964).
+10. **Restore.** Restore both config files, then delete the `IronfleshTests` module folder. Leaving the module in place is harmless because it does nothing without the env var. Deleting it keeps normal play clean.
+11. **Exit code.**
+    - 0: summary line, `failed == 0` and a done marker.
+    - 1: test failures.
+    - 2: timeout, crash dump, no result file, or no done marker.
+    - 3: build or unit-test failure.
+
+    Do not use the game's own exit code. Kit-test read `-1` (KT/README:53), cause **(unverified)**.
+
+### 4.1 As built (2026-11-28, dry runs only)
+
+**Files:** `tools/Invoke-IronTest.ps1` and `tools/Invoke-IronTest.cmd` (passes all arguments through, returns the exit code).
+
+**Commands:**
+```powershell
+# full run, default profile (build, unit tests, deploy, launch, collect, restore)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1
+# a subset of tests
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -Tests troop_hp_fresh,model_is_wrapper
+# show the plan without writing, building, deploying or launching anything
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -DryRun -SkipBuild -SkipUnitTests
+# after a runner that died without its finally block
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -RestorePending
+```
+Other parameters: `-Profile default|dadg`, `-TimeoutMinutes` (default 15), `-GameDir`, `-Configuration Debug|Release`, `-SkipBuild`, `-SkipUnitTests`, `-AllowDadgMismatch`, `-KeepTestModule`.
+
+**Differences from the plan above:**
+- The preflight runs **before** the deploy, so nothing is copied while a game holds the DLLs. It also refuses a `dadg` run unless UIExtenderEx ≥ v3.0.3 (or `-AllowDadgMismatch`), and warns that NavalDLC is not checked.
+- Run folder: `out/test-runs/<yyyyMMdd-HHmmss>/` with `job.txt`, `results.jsonl`, `done.txt`, `harness.log`, `summary.txt`, the config backups, the copied logs and `crashes/`.
+- **In-game timeout.** `job.txt` gets `timeout_s = max(T/2, T − 240)`, where T is the script's kill timeout (15 min → 660 s). The in-game clock starts later than the process, and teardown needs up to about 183 s, so the in-game global timeout fires first and a hung run still writes its summary and done marker.
+- **Config safety.**
+  - Both configs are backed up and `out/test-runs/pending-restore.txt` is written before any edit. `AutoSaveInterval` is re-read after the edit, and the script refuses to launch unless it reads `-1`.
+  - The `finally` block has three separately guarded phases: stop the game, restore the configs, remove the test module. One failure never skips the next phase.
+  - The game is killed through the launched process handle first. After that, Bannerlord, Bannerlord.Native and the watchdog are stopped only if they started during this run and their path is under the game folder.
+  - If a process of this run is still alive after the kill, the configs are restored anyway, the pending marker is **kept** and the exit code is 2. A missing backup also counts as a failed restore.
+- **Module safety.** Only `Modules\Ironflesh` and `Modules\IronfleshTests` are ever written. The script refuses either one if it is a junction or symlink. `Modules\IronfleshTests` is removed only when this run deployed it, and never while a game is running. `Modules\Ironflesh` stays deployed.
+- **Done marker.** The test module writes the done marker *before* `EndGame` and `QuitGame`. The script therefore gives the game 120 s to quit by itself before it stops it. A stop at that point is a warning, not a failure.
+- Exit code 2 also covers preflight, deploy and harness errors.
+
+**Unverified until the first real run:**
+- that the logs are named after the `Bannerlord.exe` PID (new log files are copied as a fallback);
+- that the game quits by itself after the done marker;
+- whether `Bannerlord.Native` is a separate process at all;
+- every runtime point of §3 and §6 (video skip, scripted creation, Harmony found by Id, the explanation strings).
+
+---
+
+## 5. First tests, mapped to PLAN.md
+
+### 5.1 Possible now (step 2 is done)
+
+| Test | Layer | How | Expected | PLAN item |
+|---|---|---|---|---|
+| Formula tables | 1 | §1.1 cases (needs the `AsymHp.Math` split) | DESIGN tables | Step 2 `AsymHp` |
+| Decorator forwarding | 1 | fake `CharacterStatsModel` | `MaxCharacterTier`, `GetTier`, `WoundedHitPointLimit` = base | Step 2 decorator |
+| `troop_hp_fresh` | 2 | new campaign → ready → `CharacterObject.Find("looter").MaxHitPoints()` (`CS/CharacterObject.cs:326`) plus a sample of tiered troops | looter 45 (DESIGN.md:186); others from `TroopCore(level, best melee)` recomputed in the test | Checklist "looter about 45" (campaign side) |
+| `hero_hp_fresh` | 2 | for `Hero.MainHero` and every living lord: compare `Hero.MaxHitPoints` (`CS/Hero.cs:375`) with `AsymHp` pure functions fed from the hero's own level, attributes, skills, `TotalXp`, the wrapped model's perks and an independent MightyBlow probe (`GameAccess.MightyBlowShare`, the vanilla `PerkHelper` call of `DefaultCharacterStatsModel.cs:39`); body and battles are 0 until steps 5-6 (asserted: both providers null). Terms within 1e-5 of 0 are skipped as `ExplainedNumber.Add` does (`ExplainedNumber.cs:199`). Also `mighty_blow_adapter_matches`: Ironflesh's `AsymHp.MightyBlowShare` equals the probe for every hero | equal; no cap (some > 100 allowed, `info` line) | Checklist "no cap"; Step 2 `MaxHitpoints` |
+| `explained_lines` | 2 | `CharacterStatsModel.MaxHitpoints(c, true)` for the main hero, the highest-XP lord and the looter → line names | first line "Constitution"; "Veteran (experience)" present exactly when TotalXp > 0; "Veteran (battles)" **absent** until PLAN step 5 adds the battle provider; no "Error…" text; same result with and without descriptions. Exact strings (`TextObject` swallows errors) **(strings unverified in game)** | Checklist "Constitution / Veteran lines" (the battles line moves to step 5) |
+| `model_is_wrapper` | 2 | `Campaign.Current.Models.CharacterStatsModel` is `AsymHpCharacterStatsModel`, and its `BaseModel` is the previous model | true | Step 2 registration |
+| `wounded_limit_vanilla` | 2 | `WoundedHitPointLimit(hero)` with `ScaledWoundedLimit = false` | 20 | Step 2 (flag off) |
+| `new_hero_hp` | 2 | `Hero.MainHero.HitPoints` at the campaign ready check | `info` only: 100 is documented (`CharacterCreationContent.cs:41-44`), but the `HitPoints` setter clamps to the max of that moment, so the logged value may be lower **(unverified)**; documents the gap for Step 6 | DESIGN §6.10 note |
+| `smoke_dadg` | 2 | `dadg` profile, reach the map, run `troop_hp_fresh` on `dadg_*` troops | loads; DADG knight about 75-80 | Step 0 "DADG loads"; checklist DADG knight (blocked by UIExtenderEx) |
+
+### 5.2 Later steps
+
+| PLAN item | Test |
+|---|---|
+| Step 3: agent HP | Custom battle with looters: `Agent.HealthLimit` (`Agent.cs:869`) and `Agent.Health` (:1333) in `OnAgentBuild` match `TroopCore`. Campaign battle: Sandbox party-perk bonus scaled by `BaseHP/100`. |
+| Checklist "custom battle troops show formula HP" | Same custom battle, every spawned troop. |
+| Step 4: clamp / wounded cache | Load a save made without Ironflesh (fixture) → every `Hero.HitPoints ≤ MaxHitPoints` after session launch. With `ScaledWoundedLimit = true`: wound via `AddToMemberRosterElementAtIndex`, advance one day, compare the roster wounded count with a manual count. `Hero.IsWounded => HitPoints <= WoundedHealthLimit` (`CS/Hero.cs:317`). |
+| Checklist "old save loads with hero HP clamped" | Same fixture. |
+| Step 5: Veteran / honour rule | AI-vs-AI looter battles plus a player battle via `SetOverrideWinner`; read the battle counter and tuning-log lines; offline `BattleRule.Evaluate` cases. |
+| Checklist "save round-trip keeps counts and snapshots" | Save → assert `ok` → `EndGame` → load → compare dictionaries → delete the save. |
+| Checklist "dead hero's entries removed" | Kill a hero via the API, then check the dictionaries. |
+| Step 6: body snapshot | Snapshot exists for every hero at `i == 9`; a new hero gets one within one game hour (≈3.3 real s at ×1, about 0.8 s at ×4, derived). |
+| Step 7: body lock | Call `UpdatePlayerCharacterBodyProperties` with a changed key, then assert height and build are unchanged. |
+| Checklist "battle difficulty prints" and UI lines | Capture `InformationManager` messages **(API unverified)**. |
+| Checklist "DADG plate absorption" | Manual only for now. |
+
+---
+
+## 6. Risks and open questions
+
+**Launch:**
+- **Workshop Ids by direct launch have never been run** (2.1). If Harmony is not found, the managed loader drops it silently (`ModuleHelper.cs:120-130`). Ironflesh then fails once it uses Harmony. Make `{"event":"loaded"}` plus a Harmony type check the first assertion.
+- **Native parsing.** How native code handles the module list and unknown tokens, and how the native workshop scan works, are **(unverified)**.
+
+**DADG:**
+- **UIExtenderEx mismatch.** v2.13.3 is installed and v3.0.3 is required. Only the launcher checks this, so a direct launch hides the problem. Install the right version before any `dadg` run.
+- **NavalDLC missing.** The loader allows it, but DADG's runtime behaviour without it is **(unverified)**.
+- **Brd.ModTools** must be left out of both profiles while its `HeavyAttackDamageModel` does not chain (PLAN Step 0).
+
+**Driving the game:**
+- **Scripted character creation and the intro-video skip** are **(unverified)**. The fallback is a hand-made fixture save, stored outside git under `Documents\...\Game Saves` with the `ironflesh_test_` prefix.
+- **Exceptions.** A step that escapes its try/catch reaches native code, and the crash UI is **(unverified)**. The timeout and a dump check are the backstop.
+- **Determinism.** The seed's category id and whether it fixes campaign RNG are **(unverified)**. Until then, campaign tests compare against values recomputed from each object's own data, not against fixed lords.
+- **`TimeControlModeLock`.** Whether it is ever set during the test flow is **(unverified)**.
+
+**Exit and logs:**
+- **Exit code.** It is not reliable (`-1` observed). The result file plus the done marker decide.
+- **rgl flush timing** is **(unverified)**.
+- **Safe-mode prompt** after a killed run is **(unverified)**. `safely_exited = 1` is at engine_config.txt:57, so restore `engine_config.txt` after a kill.
+
+**User data:**
+- Config edits (autosave, display mode) touch the user's own files. They need the user's approval, plus a backup and restore.
+- Never run while the user is playing (preflight check).
+- Saves can hit `SaveLimitReached` (`MBSaveLoad.cs:182-185`).
+
+**Offline layer:**
+- **`ProjectReference`** from the test project works (checked 2026-11-28 by `dotnet build` and `dotnet test`); the probe had used a copied DLL.
+- **CampaignSystem natives** were not searched, so a pure-looking call could still hit native code **(unverified)**.
+
+**Documentation:**
+- **DESIGN.md:225** (fixed 2026-11-28): the "maxed pure fighter" row holds at every level, because `TroopMax = 90` caps the troop floor below core 91.
+- **Runtime numbers.** The looter value of 45 is computed for vanilla troop data. Under `dadg` it is **(unverified)**.

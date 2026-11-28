@@ -2,4 +2,8 @@
   <Folder Name="/src/">
     <Project Path="src/Ironflesh/Ironflesh.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ironflesh.Tests/Ironflesh.Tests.csproj" />
+    <Project Path="tests/IronfleshTests/IronfleshTests.csproj" />
+  </Folder>
 </Solution>

@@ -222,7 +222,7 @@ Base HP before the veteran terms, with an average body (`Body = 0`). Veteran tot
 | New player (typical creation spread) | 3 | 3 | 40 | 10 | 0 | 49 | **49** |
 | Mid player, about L20 | 6 | 5 | 150 | 80 | +15 | 67 | **75** |
 | Typical DADG lord, L24 | 5 | 4 | 180 | 100 | 0 | 65, troop floor 73 | **73** |
-| Maxed pure fighter, all 7 personal HP perks, L29 or lower (at L30+ the troop floor 91.5 takes over) | 10 | 10 | 300 | 0 | +32 | 91 | **107** |
+| Maxed pure fighter, all 7 personal HP perks (the troop floor is capped at `TroopMax` 90, so core 91 holds at every level) | 10 | 10 | 300 | 0 | +32 | 91 | **107** |
 | Maxed player, all perks | 10 | 10 | 300 | 300 | +32 | 95 | **111** |
 | Maxed, all perks, Presence on (Social 10) | 10 | 10 | 300 | 300 | +32 | 105 | **121** |
 

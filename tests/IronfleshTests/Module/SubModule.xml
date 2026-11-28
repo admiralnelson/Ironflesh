@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Module>
+  <Name value="Ironflesh Tests" />
+  <Id value="IronfleshTests" />
+  <Version value="v0.1.0" />
+  <DefaultModule value="false" />
+  <ModuleCategory value="Singleplayer" />
+  <ModuleType value="Community" />
+
+  <!-- Load order comes from the command line, not from this list (TESTING §2.2); the list only documents what the
+       module needs. Harmony is optional: the module does not use it, it only checks that it loaded
+       (harness_loaded). CustomBattle comes in with the custom-battle tests (TESTING §5.2). -->
+  <DependedModules>
+    <DependedModule Id="Bannerlord.Harmony" Optional="true" />
+    <DependedModule Id="Native" DependentVersion="v1.5.7" Optional="false" />
+    <DependedModule Id="SandBoxCore" DependentVersion="v1.5.7" Optional="false" />
+    <DependedModule Id="Sandbox" DependentVersion="v1.5.7" Optional="false" />
+    <DependedModule Id="Ironflesh" Optional="false" />
+  </DependedModules>
+
+  <SubModules>
+    <SubModule>
+      <Name value="IronfleshTests" />
+      <DLLName value="IronfleshTests.dll" />
+      <SubModuleClassType value="IronfleshTests.IronfleshTestsSubModule" />
+      <Tags>
+        <Tag key="DedicatedServerType" value="none" />
+      </Tags>
+    </SubModule>
+  </SubModules>
+</Module>

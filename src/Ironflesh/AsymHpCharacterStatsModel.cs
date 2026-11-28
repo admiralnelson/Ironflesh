@@ -1,6 +1,5 @@
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.ComponentInterfaces;
-using TaleWorlds.Library;
 using TaleWorlds.Localization;
 
 namespace Ironflesh;
@@ -25,7 +24,7 @@ public sealed class AsymHpCharacterStatsModel : CharacterStatsModel
     // AsymHp.ScaledWoundedLimit. No recursion: MaxHitpoints never calls this.
     public override int WoundedHitPointLimit(Hero hero)
         => AsymHp.ScaledWoundedLimit
-            ? Math.Max(1, MathF.Round(AsymHp.WoundedFrac * hero.MaxHitPoints))
+            ? AsymHp.WoundedLimit(hero.MaxHitPoints)
             : BaseModel.WoundedHitPointLimit(hero);
 
     public override ExplainedNumber MaxHitpoints(CharacterObject character, bool includeDescriptions = false)
@@ -46,10 +45,10 @@ public sealed class AsymHpCharacterStatsModel : CharacterStatsModel
         }
 
         // Athletics stays out of HP. Clamp at 0 in case a non-vanilla base model never added MightyBlow.
-        perks = Math.Max(0f, perks - AsymHp.MightyBlowShare(character));
+        float perkShare = AsymHp.HeroPerkShare(perks, AsymHp.MightyBlowShare(character));
         var result = new ExplainedNumber(AsymHp.HeroCore(hero), includeDescriptions, CoreText);
-        if (perks != 0f)
-            result.Add(perks * AsymHp.HeroPerkScale, PerkText);
+        if (perkShare != 0f)
+            result.Add(perkShare, PerkText);
 
         // Veteran growth (DESIGN §4.3); no cap.
         float vetXp = AsymHp.VeteranXp(hero.HeroDeveloper?.TotalXp ?? 0);

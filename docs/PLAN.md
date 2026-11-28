@@ -43,6 +43,26 @@ Section numbers refer to `DESIGN.md`.
       (checked via MCP and the compiler; MightyBlow uses the vanilla `PerkHelper` call on a probe instead of
       `SecondaryBonus`).
 
+## Step 2b: automated tests (docs/TESTING.md)
+
+- [x] Split `AsymHp` into `AsymHp.Math.cs` (constants, pure functions) and `AsymHp.Game.cs` (adapters).
+- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests, `dotnet test tests/Ironflesh.Tests`.
+- [x] Layer 2 module `tests/IronfleshTests`: step runner, menu and character-creation drivers, and the tests
+      `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`
+      and `wounded_limit_vanilla`. It builds, but has **never run in game**.
+- [x] Runner `tools/Invoke-IronTest.ps1` (+ `.cmd`). It has been exercised with `-DryRun` only.
+- [ ] First real run: `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1`. Steam
+      must be running and the game closed. Check that the following work (all **unverified**):
+      - the intro-video skip;
+      - scripted character creation;
+      - Harmony found by Id;
+      - the explanation strings;
+      - the quit after the done marker.
+
+      Tune the settle waits and timeouts from the logs.
+- [ ] `CampaignDriver` (time skip, battles, save and reload), the custom-battle setup, and `smoke_dadg`. The
+      `smoke_dadg` test is blocked by UIExtenderEx v3.0.3.
+
 ## Step 3: mission logic (DESIGN §5.1-2)
 
 - [ ] `AsymHpMissionLogic.OnAgentBuild`:

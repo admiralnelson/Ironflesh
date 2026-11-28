@@ -47,3 +47,21 @@ dotnet build                      # writes Module\bin\Win64_Shipping_Client\Iron
 The game folder defaults to the Steam path; override with `-GameDir` or the `BANNERLORD_DIR` environment
 variable. The project targets net472 (Bannerlord's runtime) with `LangVersion latest`; `Polyfills.cs` supplies
 the compiler types .NET Framework lacks.
+
+## Testing
+
+See [docs/TESTING.md](docs/TESTING.md).
+
+```powershell
+dotnet test tests/Ironflesh.Tests          # layer 1: offline formula and decorator tests (no game needed)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -DryRun -SkipBuild -SkipUnitTests
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1    # layer 2: real in-game run
+```
+
+**Layer 2 run:**
+- Steps: build, deploy `Modules\Ironflesh` and the temporary `Modules\IronfleshTests`, launch Bannerlord without
+  the launcher, start a sandbox campaign by script, then write `out\test-runs\<run>\results.jsonl`.
+- Steam must be running and the game must be closed.
+- While the game runs, the script sets autosave off and display mode to windowed, and restores both afterwards.
+- Exit codes: 0 pass, 1 test failures, 2 incomplete or harness error, 3 build or unit-test failure.
+- Layer 2 has not yet run in game (unverified).

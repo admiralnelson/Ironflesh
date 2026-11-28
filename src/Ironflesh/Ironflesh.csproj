@@ -25,6 +25,13 @@
     <HarmonyDir Condition="'$(HarmonyDir)' == ''">D:\steam\steamapps\workshop\content\261550\2859188632\bin\Gaming.Desktop.x64_Shipping_Client</HarmonyDir>
   </PropertyGroup>
 
+  <!-- The offline unit tests (tests/Ironflesh.Tests) call the internal AsymHp formulas (TESTING §1.1). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ironflesh.Tests" />
+    <!-- The in-game tests (tests/IronfleshTests, TESTING §3) recompute HP with the same pure formulas. -->
+    <InternalsVisibleTo Include="IronfleshTests" />
+  </ItemGroup>
+
   <!-- Game assemblies: compile against them, never copy them (Private=false). -->
   <ItemGroup>
     <Reference Include="TaleWorlds.CampaignSystem" HintPath="$(BannerlordBin)\TaleWorlds.CampaignSystem.dll" Private="false" />

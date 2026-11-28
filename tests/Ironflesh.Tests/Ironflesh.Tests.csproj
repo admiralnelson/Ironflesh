@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Offline unit tests (layer 1, docs/TESTING.md §1.1). Run with: dotnet test tests/Ironflesh.Tests
+       Never deployed: deploy.ps1 copies only Module/. -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>Ironflesh.Tests</AssemblyName>
+    <RootNamespace>Ironflesh.Tests</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- Same GameDir convention as src/Ironflesh: override with -p:GameDir=... or BANNERLORD_DIR. -->
+    <GameDir Condition="'$(GameDir)' == '' and '$(BANNERLORD_DIR)' != ''">$(BANNERLORD_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Mount &amp; Blade II Bannerlord</GameDir>
+    <BannerlordBin>$(GameDir)\bin\Win64_Shipping_Client</BannerlordBin>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Ironflesh\Ironflesh.csproj" />
+  </ItemGroup>
+
+  <!-- Game assemblies are copied into the test output (Private=true) so the test host can load them; the mod
+       itself never ships them. MountAndBlade is needed for anything touching IronfleshSubModule or
+       Assembly.GetTypes() (TESTING §1.1). -->
+  <ItemGroup>
+    <Reference Include="TaleWorlds.Library" HintPath="$(BannerlordBin)\TaleWorlds.Library.dll" Private="true" />
+    <Reference Include="TaleWorlds.Localization" HintPath="$(BannerlordBin)\TaleWorlds.Localization.dll" Private="true" />
+    <Reference Include="TaleWorlds.Core" HintPath="$(BannerlordBin)\TaleWorlds.Core.dll" Private="true" />
+    <Reference Include="TaleWorlds.CampaignSystem" HintPath="$(BannerlordBin)\TaleWorlds.CampaignSystem.dll" Private="true" />
+    <Reference Include="TaleWorlds.ObjectSystem" HintPath="$(BannerlordBin)\TaleWorlds.ObjectSystem.dll" Private="true" />
+    <Reference Include="TaleWorlds.SaveSystem" HintPath="$(BannerlordBin)\TaleWorlds.SaveSystem.dll" Private="true" />
+    <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordBin)\TaleWorlds.MountAndBlade.dll" Private="true" />
+  </ItemGroup>
+
+</Project>
