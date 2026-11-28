@@ -59,6 +59,11 @@ internal enum TestSetup
     None,
     /// <summary>A fresh sandbox campaign after scripted character creation (TESTING §3.5).</summary>
     NewCampaign,
+    /// <summary>
+    /// A CustomGame at CustomBattleState (TESTING §3.5). Runs after the campaign group, once that game has ended;
+    /// each test opens and ends its own mission.
+    /// </summary>
+    CustomBattle,
 }
 
 internal interface ITest

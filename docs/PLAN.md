@@ -46,10 +46,10 @@ Section numbers refer to `DESIGN.md`.
 ## Step 2b: automated tests (docs/TESTING.md)
 
 - [x] Split `AsymHp` into `AsymHp.Math.cs` (constants, pure functions) and `AsymHp.Game.cs` (adapters).
-- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests, `dotnet test tests/Ironflesh.Tests`.
+- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests at step 2b (114 after steps 3-4, the step 3-4 harness tests and the review fixes), `dotnet test tests/Ironflesh.Tests`.
 - [x] Layer 2 module `tests/IronfleshTests`: step runner, menu and character-creation drivers, and the tests
       `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`
-      and `wounded_limit_vanilla`. It builds, but has **never run in game**.
+      and `wounded_limit_vanilla` (renamed `wounded_limit` in Step 4). It builds, but has **never run in game**.
 - [x] Runner `tools/Invoke-IronTest.ps1` (+ `.cmd`). It has been exercised with `-DryRun` only.
 - [ ] First real run: `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1`. Steam
       must be running and the game closed. Check that the following work (all **unverified**):
@@ -60,26 +60,58 @@ Section numbers refer to `DESIGN.md`.
       - the quit after the done marker.
 
       Tune the settle waits and timeouts from the logs.
-- [ ] `CampaignDriver` (time skip, battles, save and reload), the custom-battle setup, and `smoke_dadg`. The
+- [x] Custom-battle setup (`TestSetup.CustomBattle`, `MenuDriver.StartCustomBattleGame`, `AgentProbe`): runs after
+      the campaign group in the same launch. Built, **never run in game**.
+- [ ] `CampaignDriver` (time skip, battles, save and reload) and `smoke_dadg`. The
       `smoke_dadg` test is blocked by UIExtenderEx v3.0.3.
 
 ## Step 3: mission logic (DESIGN §5.1-2)
 
-- [ ] `AsymHpMissionLogic.OnAgentBuild`:
-      - campaign: scale the Sandbox flat party-perk bonus by `BaseHP/100`;
-      - campaign: mark that the main hero got an agent in the current `MapEvent` (before the `IsHero` return);
-      - custom battle: set troop HP from TroopCore.
-- [ ] Add it in `OnMissionBehaviorInitialize`.
+Built 2026-11-28 in `src/Ironflesh/AsymHpMissionLogic.cs`; checked against code, **unverified in game**.
 
-## Step 4: campaign behaviour (DESIGN §5.2 rows 4, 5)
+- [x] `AsymHpMissionLogic.OnAgentBuild` (humans with a `Character` only; mounts get their own `OnAgentBuild`
+      call and are filtered by `IsHuman`):
+      - [x] campaign: scale the Sandbox flat party-perk bonus by `BaseHP/100`
+            (`AsymHp.ScalePartyPerkBonus`, rounded; Health kept full; heroes untouched);
+      - [ ] campaign: mark that the main hero got an agent in the current `MapEvent` (before the `IsHero` return).
+            Only a marked hook comment; implemented with Step 5;
+      - [x] custom battle (`CustomGame` or a subclass, matched by type name; not multiplayer, not `EditorGame` or
+            other mods' game types): `BaseHealthLimit`, `HealthLimit` and `Health`
+            = `round(TroopCore(agent.Character))` for every human, generals included.
+      - [x] try/catch around the body: on failure the agent keeps its vanilla HP and the error is logged.
+- [x] Add it in `OnMissionBehaviorInitialize` (enough: `Mission.AfterStart` calls it before any agent exists,
+      `Mission.cs:3369-3383`).
+- [x] Unit tests: `PartyPerkTests` (45 + 28 -> 57.6, rounded 58; 100 unchanged; no bonus unchanged; bounds).
+- [x] In-game tests written, not run: `custom_battle_hp` (every human agent at `round(TroopCore)`, mounts
+      unchanged) and `party_perk_scaling` (`AsymHpMissionLogic.ScaledTroopHealthLimit` equals the pure formula).
+- [ ] In game: a campaign-battle test with real agents (TESTING §5.2) needs
+      `CampaignDriver` (Step 2b).
 
-- [ ] On session launch and daily, clamp every living hero: `HitPoints = Min(HitPoints, MaxHitPoints)`.
-- [ ] Full HP after character creation: done by the body behaviour at `i == 9` (Step 6).
+## Step 4: campaign behaviour (DESIGN §5.2 rows 2, 4, 5)
+
+Built 2026-11-28 in `src/Ironflesh/AsymHpCampaignBehavior.cs`; checked against code, **unverified in game**.
+
+- [x] On session launch and daily, clamp every living hero: `HitPoints = Min(HitPoints, MaxHitPoints)`. Writes only
+      when above max, because the setter returns early on an equal value (`Hero.cs:381-383`).
+- [x] Full HP after character creation: `AsymHpCampaignBehavior` at `OnCharacterCreationIsOverEvent` `i == 9`
+      (moved here from Step 6 because the first run showed 36/43). Step 6 must refill again after its snapshot.
 - [ ] Optional: top up all heroes once on a new campaign, after the body sweep (DESIGN §6.10).
-- [ ] Clear every static `Instance` in `OnGameEnd`.
-- [ ] Resync the party wounded-hero cache (`TroopRoster._totalWoundedHeroes`) so `AsymHp.ScaledWoundedLimit` can
-      be turned on: e.g. daily and after `MapEventEnded`, call the private `TroopRoster.InitializeCachedData`
-      (`TroopRoster.cs:146`) via reflection for every party member/prison roster (DESIGN §5.2 row 2).
+- [x] Clear static state in `OnGameEnd` (and `OnGameStart`): `AsymHp.ResetState()` resets the providers and
+      `ScaledWoundedLimit`. There is no static `Instance` yet.
+- [x] Resync the party wounded-hero cache (`TroopRoster._totalWoundedHeroes`) through a cached reflection delegate to
+      the private `TroopRoster.InitializeCachedData` (`TroopRoster.cs:146`), for the member and prison rosters of
+      `MobileParty.All` and `Settlement.All`: on session launch and hourly; for the involved parties at
+      `MapEventStarted` and `MapEventEnded`; for the hero's party and prison rosters at `HeroGainedSkill`,
+      `HeroLevelledUp` and `PerkOpenedEvent`. A version bump follows a change in any of the four cached totals.
+      `ScaledWoundedLimit` is turned on at session launch only when the delegate binds (DESIGN §5.2 row 2). The
+      resync time is logged at session launch; the hourly cost is **unmeasured**. Attribute points raise no event,
+      so drift from them is fixed only by the hourly sweep.
+- [x] Every campaign handler is wrapped in try/catch; a failed resync turns `ScaledWoundedLimit` off for the session
+      and recounts once under the vanilla limit.
+- [x] In-game tests `heroes_clamped`, `wounded_cache_sync`, `wounded_limit` (was `wounded_limit_vanilla`) and
+      `new_hero_hp` (now asserts full HP), plus `hp_clamp` (old-save clamp simulated by writing `Hero._health`) and
+      `wounded_cache_resync` (a stale cache made by raising max HP without an HP write, then fixed); not run yet. A
+      real old-save fixture test is still open (TESTING §5.2).
 
 ## Step 5: Veteran behaviour (DESIGN §4.3)
 

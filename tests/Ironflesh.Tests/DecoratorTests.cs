@@ -5,6 +5,7 @@ using Xunit;
 namespace Ironflesh.Tests;
 
 /// <summary>AsymHpCharacterStatsModel forwarding to its BaseModel (TESTING §1.1).</summary>
+[Collection(StaticStateCollection.Name)]
 public class DecoratorTests
 {
     /// <summary>CharacterStatsModel has exactly 4 abstract members.</summary>

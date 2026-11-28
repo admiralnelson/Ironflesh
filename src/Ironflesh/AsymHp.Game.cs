@@ -29,6 +29,16 @@ internal static partial class AsymHp
         BodyTermProvider = null;
     }
 
+    /// <summary>
+    /// Resets every piece of static per-game state: the providers and the wounded-limit flag, which only the
+    /// campaign behaviour may turn on once its roster resync works (AsymHpCampaignBehavior).
+    /// </summary>
+    internal static void ResetState()
+    {
+        ResetProviders();
+        ScaledWoundedLimit = false;
+    }
+
     public static int BestMelee(BasicCharacterObject c)
         => Math.Max(c.GetSkillValue(DefaultSkills.OneHanded),
            Math.Max(c.GetSkillValue(DefaultSkills.TwoHanded),

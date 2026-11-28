@@ -35,6 +35,8 @@
     <Reference Include="TaleWorlds.ScreenSystem" HintPath="$(BannerlordBin)\TaleWorlds.ScreenSystem.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(BannerlordBin)\Newtonsoft.Json.dll" Private="false" />
     <Reference Include="SandBox" HintPath="$(GameDir)\Modules\SandBox\bin\Win64_Shipping_Client\SandBox.dll" Private="false" />
+    <!-- Custom-battle setup (TESTING §3.5): CustomGameManager, CustomBattleState, CustomBattleHelper. -->
+    <Reference Include="TaleWorlds.MountAndBlade.CustomBattle" HintPath="$(GameDir)\Modules\CustomBattle\bin\Win64_Shipping_Client\TaleWorlds.MountAndBlade.CustomBattle.dll" Private="false" />
   </ItemGroup>
 
   <!-- Ironflesh.dll is loaded from Modules\Ironflesh; never copy it here, or the game could load two copies. -->

@@ -36,7 +36,8 @@ param(
     # Test names, or 'all'. Through powershell -File a list arrives as one comma-joined string; both work.
     [string[]]$Tests = @('all'),
     [ValidateRange(1, 240)]
-    [int]$TimeoutMinutes = 15,
+    # 25 min: a campaign load plus a custom-battle load and mission in one launch (TESTING §4.1).
+    [int]$TimeoutMinutes = 25,
     # Game folder. Defaults to BANNERLORD_DIR, then the Steam path used by deploy.ps1 and the csproj.
     [string]$GameDir,
     [ValidateSet('Debug', 'Release')]

@@ -28,7 +28,15 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         new TroopHpFreshTest(),
         new HeroHpFreshTest(),
         new ExplainedLinesTest(),
-        new WoundedLimitVanillaTest(),
+        new WoundedLimitTest(),
+        new HeroesClampedTest(),
+        new WoundedCacheSyncTest(),
+        new PartyPerkScalingTest(),
+        // These two change hero state (forced health, skills), so they run after the read-only campaign checks.
+        new HpClampTest(),
+        new WoundedCacheResyncTest(),
+        // CustomBattle group: runs after the campaign has ended (TestRunner plan order).
+        new CustomBattleHpTest(),
     };
 
     protected override void OnSubModuleLoad()
@@ -82,6 +90,29 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         catch (Exception ex)
         {
             Debug.Print($"{ResultWriter.LogPrefix} OnInitialState failed: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// Adds the agent probe when a test armed it (TESTING §3.3). OnBeforeMissionBehaviorInitialize runs before the
+    /// OnBehaviorInitialize loop (MB/Mission.cs:3369-3383, MBSubModuleBase.cs:105), so the probe is a full behaviour.
+    /// </summary>
+    public override void OnBeforeMissionBehaviorInitialize(Mission mission)
+    {
+        base.OnBeforeMissionBehaviorInitialize(mission);
+        if (_ctx == null || !_ctx.ProbeArmed || mission == null)
+            return;
+        try
+        {
+            var probe = new Driver.AgentProbe();
+            mission.AddMissionBehavior(probe);
+            _ctx.Probe = probe;
+            _ctx.ProbeArmed = false;
+            _ctx.Stage("agent_probe_added", ("scene", mission.SceneName));
+        }
+        catch (Exception ex)
+        {
+            Debug.Print($"{ResultWriter.LogPrefix} probe add failed: {ex}");
         }
     }
 

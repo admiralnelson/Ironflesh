@@ -4,6 +4,7 @@ using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.AdvancedStartOptions;
 using TaleWorlds.Core;
 using TaleWorlds.MountAndBlade;
+using TaleWorlds.MountAndBlade.CustomBattle;
 
 namespace IronfleshTests.Driver;
 
@@ -45,6 +46,34 @@ internal static class MenuDriver
                 () => new Campaign(CampaignGameMode.Campaign, new AdvancedStartOptionsData())));
             ctx.Stage("new_campaign_requested");
         });
+    }
+
+    /// <summary>
+    /// Custom-battle game (TESTING §3.5): MBGameManager.StartNewGame(new CustomGameManager()), as
+    /// CustomBattleProvider.StartCustomBattle does (CustomBattle/CustomBattleProvider.cs:9-12). CustomGameManager
+    /// pushes CustomBattleState in OnLoadFinished (CustomGameManager.cs:50-54). Each test opens its own mission.
+    /// </summary>
+    public static IEnumerable<Step> StartCustomBattleGame(RunContext ctx)
+    {
+        yield return new Step("require_menu", () =>
+            ctx.AtMenu && Game.Current == null ? StepResult.Done : StepResult.Continue, EndGameTimeoutSeconds);
+        yield return Step.Once("start_custom_game", () =>
+        {
+            ctx.AtMenu = false;
+            MBGameManager.StartNewGame(new CustomGameManager());
+            ctx.Stage("custom_game_requested");
+        });
+        yield return new Step("wait_custom_battle_state", () =>
+        {
+            bool ready = GameStateManager.Current?.ActiveState is CustomBattleState
+                         && MBGameManager.Current is { IsLoaded: true }
+                         && Game.Current?.GameType is CustomGame;
+            if (!ready)
+                return StepResult.Continue;
+            ctx.Stage("custom_battle_state");
+            return StepResult.Done;
+        }, CreationDriver.LoadTimeoutSeconds);
+        yield return Settle();
     }
 
     /// <summary>

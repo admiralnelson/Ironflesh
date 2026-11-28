@@ -1,6 +1,6 @@
 # Ironflesh automated testing
 
-Status (2026-11-28): layer 1 (§1.1) is built and passes (97 tests, `dotnet test tests/Ironflesh.Tests`). Layer 2 is built: the module `tests/IronfleshTests` (§3 and the first tests of §5.1) and the runner `tools/Invoke-IronTest.ps1` (§4) compile and parse with 0 warnings, and the runner was exercised only with `-DryRun`. **Nothing of layer 2 has run in game yet**; the first real run (§4.1) is the next step. Campaign driving (`CampaignDriver`), saves, custom battles and `smoke_dadg` are design only. Claims come from the decompiled 1.5.7 code, the Bannerlord-RE kit-test harness, or a throwaway probe. Unverified points are marked **(unverified)**.
+Status (2026-11-28): layer 1 (§1.1) is built and passes (114 tests after PLAN steps 3-4, `dotnet test tests/Ironflesh.Tests`). Layer 2 is built: the module `tests/IronfleshTests` (§3 and the first tests of §5.1) and the runner `tools/Invoke-IronTest.ps1` (§4) compile and parse with 0 warnings, and the runner was exercised only with `-DryRun`. **Nothing of layer 2 has run in game yet**; the first real run (§4.1) is the next step. The custom-battle setup and `custom_battle_hp` are built but not run; campaign driving (`CampaignDriver`), saves and `smoke_dadg` are design only. Claims come from the decompiled 1.5.7 code, the Bannerlord-RE kit-test harness, or a throwaway probe. Unverified points are marked **(unverified)**.
 
 Citation prefixes follow `DESIGN.md`. Files cited without a prefix have a unique name under `<RE>/out/decompiled`. Extra prefixes:
 
@@ -216,32 +216,36 @@ tests/IronfleshTests/
 Model the module on kit-test (KT/src/Brd.KitTest/KitTestSubModule.cs). Assembly locations (checked 2026-11-28): `TaleWorlds.ScreenSystem.dll` in `bin\Win64_Shipping_Client`, `SandBox.View.dll` in `Modules\SandBox\bin\...`, `TaleWorlds.MountAndBlade.CustomBattle.dll` in `Modules\CustomBattle\bin\...`.
 
 **As built (2026-11-28, not yet run in game):**
-- References, all `Private=false`: CampaignSystem, Core, DotNet (the compiler needs it for `MBSubModuleBase`'s base type), Engine, Library, Localization, MountAndBlade, ObjectSystem, SaveSystem, ScreenSystem, Newtonsoft.Json and SandBox. SandBox.View and CustomBattle are not referenced yet; the video skip uses reflection only.
+- References, all `Private=false`: CampaignSystem, Core, DotNet (the compiler needs it for `MBSubModuleBase`'s base type), Engine, Library, Localization, MountAndBlade, ObjectSystem, SaveSystem, ScreenSystem, Newtonsoft.Json, SandBox and `TaleWorlds.MountAndBlade.CustomBattle` (`Modules\CustomBattle\bin\Win64_Shipping_Client`, for `CustomGameManager`, `CustomBattleState` and `CustomBattleHelper`; `CustomBattleCombatant` is in MountAndBlade). SandBox.View is not referenced; the video skip uses reflection only.
 - The `ProjectReference` to Ironflesh has `Private=false`. Only `IronfleshTests.dll`/`.pdb` land in `tests/IronfleshTests/Module/bin/Win64_Shipping_Client`.
 - Ironflesh has `<InternalsVisibleTo Include="IronfleshTests" />`, so the in-game tests call the same pure `AsymHp` functions as layer 1.
 - Files:
   - `src/IronfleshTestsSubModule.cs`;
   - `src/Runner/{Job,Step,RunContext,ResultWriter,TestRunner}.cs` (the context class is called `RunContext` because `TaleWorlds.Library.TestContext` exists);
-  - `src/Driver/{MenuDriver,CreationDriver}.cs`;
-  - `src/Tests/` with `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`, `wounded_limit_vanilla`, plus the `GameAccess` helper.
+  - `src/Driver/{MenuDriver,CreationDriver,AgentProbe}.cs`;
+  - `src/Tests/` with `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`, `wounded_limit` (was `wounded_limit_vanilla`), `heroes_clamped`, `wounded_cache_sync`, `party_perk_scaling`, `hp_clamp`, `wounded_cache_resync` (campaign) and `custom_battle_hp` (custom battle), plus the `GameAccess` helper.
 
   `CampaignDriver` is not written yet.
-- Plan order:
+- Plan order (groups in `TestSetup` enum order; a group with no selected test is left out):
   1. Wait for the menu.
   2. Run the `None` tests.
   3. Start a new campaign and run character creation.
   4. Run the `NewCampaign` tests.
-  5. Write the summary line and the done marker.
-  6. `EndGame`, then wait for the menu.
-  7. `QuitGame`.
+  5. `EndGame`, then wait for the menu.
+  6. Start a custom game and wait for `CustomBattleState` (`setup_custom_battle`).
+  7. Run the `CustomBattle` tests (each opens and ends its own mission).
+  8. Write the summary line and the done marker.
+  9. `EndGame`, then wait for the menu.
+  10. `QuitGame`.
 
-  A failed setup marks its tests as not run (failed), and its teardown still runs.
+  The teardown of the last game group always comes after the summary; earlier groups are torn down before the next setup. (Fixed 2026-11-28: the first version queued the previous group's teardown after the next group's tests, which never mattered with a single game group.) A failed setup marks its tests as not run (failed), and its teardown still runs. If the campaign teardown fails, the custom-battle `require_menu` step times out, so the custom-battle group fails as not run.
+- **Agent probe.** A test sets `RunContext.ProbeArmed` before it opens a mission; `IronfleshTestsSubModule.OnBeforeMissionBehaviorInitialize` then adds a new `AgentProbe` (a `MissionLogic`) and stores it in `RunContext.Probe`. The probe sits before `AsymHpMissionLogic` in the behaviour list, because Ironflesh adds its logic later in `OnMissionBehaviorInitialize` (`Mission.cs:3369-3383`). So in its own `OnAgentBuild` it records the values *before* Ironflesh (`before_ironflesh` in the results), and it reads the final values on the next flush: its `OnMissionTick` or the test step, whichever comes first. `custom_battle_hp` sets `Probe = null` when its `end_mission` step is done, and `TestRunner.FailUnit` clears `ProbeArmed` and `Probe` when any test fails, so a failed test never leaves a probe armed for the next mission. All `OnAgentBuild` calls of one agent run synchronously in `SpawnAgent` (`Mission.cs:3828-3843`), so a flush never sees a half-built agent.
 - Line kinds beyond §3.8: `loaded`, `plan`, `stage`, `test_start`, `test_end`, and `info` (which never fails). The summary also carries `harness_errors` (setup or teardown failures, unknown test names, global timeout) and `pass`.
 - `SubModule.xml` lists Harmony as optional, because the module only checks that Harmony loaded.
 
 ### 3.2 SubModule.xml
 
-- Id `IronfleshTests`. It depends on Native, SandBoxCore, Sandbox and `Ironflesh` (v1.5.7); `Bannerlord.Harmony` is optional because the module only checks that it loaded. CustomBattle is added when the custom-battle tests exist.
+- Id `IronfleshTests`. It depends on Native, SandBoxCore, CustomBattle, Sandbox and `Ironflesh` (v1.5.7); `Bannerlord.Harmony` is optional because the module only checks that it loaded. CustomBattle was added with `custom_battle_hp`; both runner profiles already load it (2.2).
 - It has one `SubModule` entry: `IronfleshTests.dll` / `IronfleshTests.IronfleshTestsSubModule`.
 - The launcher does not matter here, because load order is the command-line order (2.2).
 
@@ -314,7 +318,15 @@ MBGameManager.StartNewGame(new SandBoxGameManager(r));
 4. Call `PrepareBattleData(...)` (16 parameters, `CustomBattleHelper.cs:151`), with a non-`"Siege"` game type, scene `battle_terrain_029` (`CustomBattleData.cs:17`) and season `"summer"`.
 5. Call `CustomBattleHelper.StartGame(data)` (:79-87).
 
-Whether `looter` resolves through `Game.Current.ObjectManager` in a CustomGame is **(unverified)**.
+`looter` does **not** resolve in a CustomGame (checked in the XML, 2026-11-28): it is defined only in `SandBox/ModuleData/bandits.xml`, whose `NPCCharacters` node lists the `Campaign` and `CampaignStoryMode` game types only (`SandBox/SubModule.xml:73-77`). SandBoxCore's `spnpccharacters` (recruits and other culture troops) includes `CustomGame` (`SandBoxCore/SubModule.xml:69-75`), and `commander_1..24` come from `CustomBattle/ModuleData/custombattlecharacters.xml`.
+
+**As built (2026-11-28, not yet run in game):**
+- `MenuDriver.StartCustomBattleGame`: `require_menu` (menu and no game), `StartNewGame(new CustomGameManager())`, then wait for `ActiveState is CustomBattleState`, `MBGameManager.IsLoaded` and `GameType is CustomGame` (timeout 600 s, same as a campaign load), then settle 3 s.
+- `custom_battle_hp` builds the sides as `CustomBattleHelper.GetCustomBattleParties` does (`CustomBattleHelper.cs:180-221`): player side `empire`, `Side = Defender`, `commander_1` added and `SetGeneral`; enemy side `sturgia`, `Side = Attacker`, `commander_2` added (no `SetGeneral`, like vanilla). Troops: `imperial_recruit` ×3, `imperial_infantryman` ×3, `imperial_legionary` ×2, `imperial_archer` ×2 against `looter` ×3 (expected missing, logged as `troop_missing` and skipped), `sturgian_recruit` ×3, `sturgian_warrior` ×3, `sturgian_spearman` ×2. Banners are `new Banner(culture.Banner, culture.Color, culture.Color2)` (`Core/Banner.cs:65`).
+- `PrepareBattleData(player, null, playerParty, enemyParty, Defender, Commander, "Battle", "battle_terrain_029", "summer", 6f, null, null, null, 0, false, "")`, then `CustomBattleHelper.StartGame` → `BannerlordMissions.OpenCustomBattleMission` (`BannerlordMissions.cs:98-145`), which includes `BattleDeploymentHandler`.
+- Steps: arm the probe and start; wait for a mission with at least one probed human (300 s); wait until the expected number of humans spawned or no new agent appeared for 15 s (120 s); wait 3 s; `FinishDeployment` through `GetMissionBehavior<DeploymentHandler>()` (`Mission.cs:4104`) unless `IsDeploymentFinished` (a throw is logged as `info`, because HP is set at spawn); wait 2 s; assert; `EndMission()` and wait for `Mission.Current == null` and `CustomBattleState` (120 s), then clear `ctx.Probe`. The group teardown then calls `EndGame`.
+- Assertions: `humans_spawned` (≥ expected), `both_sides_spawned`, per agent `BaseHealthLimit == HealthLimit == Health == MathF.Round(TroopCore(Level, best melee))` (mismatches listed, up to 20), one `character/<id>` line per character with count, level, best melee and the pre-Ironflesh `HealthLimit`, `human_mismatches == 0`, and `mounts_unchanged` (each mount's `HealthLimit` and `Health` equal its build-time values).
+- **Unverified:** that spawning happens before `FinishDeployment`, that `FinishDeployment` works without the deployment UI, the settle times, and that `EndMission` during or right after deployment returns cleanly to `CustomBattleState`.
 
 **Deployment and agents:**
 - Wait for `DeploymentHandler.OnPlayerSideDeploymentReady` (`DeploymentHandler.cs:20,49-56`), then call `FinishDeployment()` (:63-66). Check with `Mission.IsDeploymentFinished` (`Mission.cs:1131`).
@@ -412,7 +424,7 @@ Modelled on KT/Invoke-KitTest.ps1.
    $proc = [Diagnostics.Process]::Start($psi)
    ```
    Note the newest `Logs/rgl_log_*.txt` and the crash folder listing before launch.
-7. **Wait.** Poll for `done_file`, process exit, or the timeout (default 15 min, set per profile). A message box (`Module.cs:892-897,941-944,950-951`; `ModuleHelper.cs:113,448,462`) blocks the game forever, so the timeout is mandatory.
+7. **Wait.** Poll for `done_file`, process exit, or the timeout (default 25 min, set per profile). A message box (`Module.cs:892-897,941-944,950-951`; `ModuleHelper.cs:113,448,462`) blocks the game forever, so the timeout is mandatory.
 8. **Timeout or hang.** Kill `Bannerlord`, then the `Watchdog` process, filtered on `Path` under `$GameDir` so an unrelated process is never killed.
 9. **Collect** into the run folder:
    - the result file;
@@ -445,12 +457,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -D
 # after a runner that died without its finally block
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1 -RestorePending
 ```
-Other parameters: `-Profile default|dadg`, `-TimeoutMinutes` (default 15), `-GameDir`, `-Configuration Debug|Release`, `-SkipBuild`, `-SkipUnitTests`, `-AllowDadgMismatch`, `-KeepTestModule`.
+Other parameters: `-Profile default|dadg`, `-TimeoutMinutes` (default 25 since the custom-battle group; it was 15), `-GameDir`, `-Configuration Debug|Release`, `-SkipBuild`, `-SkipUnitTests`, `-AllowDadgMismatch`, `-KeepTestModule`.
 
 **Differences from the plan above:**
 - The preflight runs **before** the deploy, so nothing is copied while a game holds the DLLs. It also refuses a `dadg` run unless UIExtenderEx ≥ v3.0.3 (or `-AllowDadgMismatch`), and warns that NavalDLC is not checked.
 - Run folder: `out/test-runs/<yyyyMMdd-HHmmss>/` with `job.txt`, `results.jsonl`, `done.txt`, `harness.log`, `summary.txt`, the config backups, the copied logs and `crashes/`.
-- **In-game timeout.** `job.txt` gets `timeout_s = max(T/2, T − 240)`, where T is the script's kill timeout (15 min → 660 s). The in-game clock starts later than the process, and teardown needs up to about 183 s, so the in-game global timeout fires first and a hung run still writes its summary and done marker.
+- **In-game timeout.** `job.txt` gets `timeout_s = max(T/2, T − 240)`, where T is the script's kill timeout (25 min → 1260 s; 15 min → 660 s). The in-game clock starts later than the process, and teardown needs up to about 183 s, so the in-game global timeout fires first and a hung run still writes its summary and done marker.
 - **Config safety.**
   - Both configs are backed up and `out/test-runs/pending-restore.txt` is written before any edit. `AutoSaveInterval` is re-read after the edit, and the script refuses to launch unless it reads `-1`.
   - The `finally` block has three separately guarded phases: stop the game, restore the configs, remove the test module. One failure never skips the next phase.
@@ -480,17 +492,23 @@ Other parameters: `-Profile default|dadg`, `-TimeoutMinutes` (default 15), `-Gam
 | `hero_hp_fresh` | 2 | for `Hero.MainHero` and every living lord: compare `Hero.MaxHitPoints` (`CS/Hero.cs:375`) with `AsymHp` pure functions fed from the hero's own level, attributes, skills, `TotalXp`, the wrapped model's perks and an independent MightyBlow probe (`GameAccess.MightyBlowShare`, the vanilla `PerkHelper` call of `DefaultCharacterStatsModel.cs:39`); body and battles are 0 until steps 5-6 (asserted: both providers null). Terms within 1e-5 of 0 are skipped as `ExplainedNumber.Add` does (`ExplainedNumber.cs:199`). Also `mighty_blow_adapter_matches`: Ironflesh's `AsymHp.MightyBlowShare` equals the probe for every hero | equal; no cap (some > 100 allowed, `info` line) | Checklist "no cap"; Step 2 `MaxHitpoints` |
 | `explained_lines` | 2 | `CharacterStatsModel.MaxHitpoints(c, true)` for the main hero, the highest-XP lord and the looter → line names | first line "Constitution"; "Veteran (experience)" present exactly when TotalXp > 0; "Veteran (battles)" **absent** until PLAN step 5 adds the battle provider; no "Error…" text; same result with and without descriptions. Exact strings (`TextObject` swallows errors) **(strings unverified in game)** | Checklist "Constitution / Veteran lines" (the battles line moves to step 5) |
 | `model_is_wrapper` | 2 | `Campaign.Current.Models.CharacterStatsModel` is `AsymHpCharacterStatsModel`, and its `BaseModel` is the previous model | true | Step 2 registration |
-| `wounded_limit_vanilla` | 2 | `WoundedHitPointLimit(hero)` with `ScaledWoundedLimit = false` | 20 | Step 2 (flag off) |
-| `new_hero_hp` | 2 | `Hero.MainHero.HitPoints` at the campaign ready check | `info` only: 100 is documented (`CharacterCreationContent.cs:41-44`), but the `HitPoints` setter clamps to the max of that moment, so the logged value may be lower **(unverified)**; documents the gap for Step 6 | DESIGN §6.10 note |
+| `wounded_limit` (was `wounded_limit_vanilla`) | 2 | `ScaledWoundedLimit` is on after session launch; `WoundedHitPointLimit(hero)` for the main hero and the highest-HP lord | flag on; `AsymHp.WoundedLimit(max)` (20% of max, ≥ 1); 20 if the flag is off | Step 4 (roster resync turns the flag on) |
+| `new_hero_hp` | 2 | `Hero.MainHero.HitPoints` at the campaign ready check | equals `MaxHitPoints` (refilled at `OnCharacterCreationIsOverEvent` `i == 9`; the first run showed 36/43 before the refill existed) | Step 4, DESIGN §5.2 row 4 |
+| `heroes_clamped` | 2 | every hero in `Hero.AllAliveHeroes` | `HitPoints ≤ MaxHitPoints` (fresh campaign; the old-save case needs the §5.2 fixture) | Step 4, DESIGN §5.2 row 5 |
+| `wounded_cache_sync` | 2 | `WoundedCacheResync.Available`; `ResyncAll()` (time logged as `info`); then every member and prison roster with heroes of `MobileParty.All` and `Settlement.All`: `TotalWoundedHeroes` vs a manual `IsWounded` count | delegate available; 0 mismatches | Step 4, DESIGN §5.2 row 2 |
+| `party_perk_scaling` | 2 | `AsymHpMissionLogic.ScaledTroopHealthLimit(base, base + bonus)` for bases 35..90 step 5 and the looter's max HP, bonuses 0/5/10/18/28; the DESIGN §4.1 example; a limit below base | equals `MathF.Round(AsymHp.ScalePartyPerkBonus)` (unchanged at bonus 0), within `[base, limit]`; 45+28 → 58; 45/40 → 40. No battle: a real campaign-battle agent test is future work (§5.2) | Step 3, DESIGN §5.2 row 3 |
+| `hp_clamp` | 2 | first living non-main lord (by id) that is not wounded: write `Hero._health = max + 25` by reflection (`CS/Hero.cs:87`; the setter would clamp), then `AsymHpCampaignBehavior.ClampAllHeroes()` | field found; forced value read back; clamp count ≥ 1; `HitPoints == MaxHitPoints`; not wounded | Step 4, DESIGN §5.2 row 5 (old save simulated) |
+| `wounded_cache_resync` | 2 | flag on; first non-main party lord (by id): `WoundedHitPointLimit == AsymHp.WoundedLimit(max)`; set HP to limit + 1, raise its best melee skill by 150 with `Hero.SetSkillValue` (`Hero.cs:1274`, no HP write; it bypasses `HeroDeveloper`, so no `HeroGainedSkill` fires and the mod's event resync does not hide the desync) so it becomes wounded with a stale cache, `ResyncParty`; restore (heal, skill, clamp); then set `TroopRoster._totalWoundedHeroes` one too high by reflection and resync | max HP rose; wounded without an HP write; roster `TotalWoundedHeroes` equals the manual `IsWounded` count after each resync and after the restore; the forced resync reports a change | Step 4, DESIGN §5.2 row 2 |
+| `custom_battle_hp` | 2 | `CustomBattle` setup (§3.5 as built): commanders, recruits to legionaries and archers on two sides; `AgentProbe` reads every agent after all `OnAgentBuild` calls | every human, generals included: `BaseHealthLimit == HealthLimit == Health == round(TroopCore)`; both sides spawned; mounts unchanged | Step 3, checklist "custom battle troops show formula HP" |
 | `smoke_dadg` | 2 | `dadg` profile, reach the map, run `troop_hp_fresh` on `dadg_*` troops | loads; DADG knight about 75-80 | Step 0 "DADG loads"; checklist DADG knight (blocked by UIExtenderEx) |
 
 ### 5.2 Later steps
 
 | PLAN item | Test |
 |---|---|
-| Step 3: agent HP | Custom battle with looters: `Agent.HealthLimit` (`Agent.cs:869`) and `Agent.Health` (:1333) in `OnAgentBuild` match `TroopCore`. Campaign battle: Sandbox party-perk bonus scaled by `BaseHP/100`. |
-| Checklist "custom battle troops show formula HP" | Same custom battle, every spawned troop. |
-| Step 4: clamp / wounded cache | Load a save made without Ironflesh (fixture) → every `Hero.HitPoints ≤ MaxHitPoints` after session launch. With `ScaledWoundedLimit = true`: wound via `AddToMemberRosterElementAtIndex`, advance one day, compare the roster wounded count with a manual count. `Hero.IsWounded => HitPoints <= WoundedHealthLimit` (`CS/Hero.cs:317`). |
+| Step 3: agent HP (code built; offline `PartyPerkTests` pass; custom battle covered by `custom_battle_hp` and the scaling function by `party_perk_scaling` in §5.1, both not run; the campaign battle below is open and needs `CampaignDriver`) | Campaign battle: troop `HealthLimit = round(ScalePartyPerkBonus(BaseHealthLimit, Sandbox limit))` and `Health == HealthLimit`; hero agents equal `MaxHitPoints()`. Read the agents with `AgentProbe` (§3.4 as built). The custom battle uses recruits instead of looters, which a CustomGame does not load (§3.5). |
+| Checklist "custom battle troops show formula HP" | `custom_battle_hp` (§5.1). |
+| Step 4: clamp / wounded cache (code built; fresh-campaign parts covered by `heroes_clamped`, `wounded_cache_sync`, `wounded_limit`, `new_hero_hp`, and simulated by `hp_clamp` and `wounded_cache_resync` in §5.1; the rest below is open) | Load a save made without Ironflesh (fixture) → every `Hero.HitPoints ≤ MaxHitPoints` after session launch. With `ScaledWoundedLimit = true`: wound via `AddToMemberRosterElementAtIndex`, advance one day, compare the roster wounded count with a manual count. `Hero.IsWounded => HitPoints <= WoundedHealthLimit` (`CS/Hero.cs:317`). |
 | Checklist "old save loads with hero HP clamped" | Same fixture. |
 | Step 5: Veteran / honour rule | AI-vs-AI looter battles plus a player battle via `SetOverrideWinner`; read the battle counter and tuning-log lines; offline `BattleRule.Evaluate` cases. |
 | Checklist "save round-trip keeps counts and snapshots" | Save → assert `ok` → `EndGame` → load → compare dictionaries → delete the save. |

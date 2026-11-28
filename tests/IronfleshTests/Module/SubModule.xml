@@ -9,11 +9,12 @@
 
   <!-- Load order comes from the command line, not from this list (TESTING §2.2); the list only documents what the
        module needs. Harmony is optional: the module does not use it, it only checks that it loaded
-       (harness_loaded). CustomBattle comes in with the custom-battle tests (TESTING §5.2). -->
+       (harness_loaded). CustomBattle is needed by custom_battle_hp (TESTING §3.5). -->
   <DependedModules>
     <DependedModule Id="Bannerlord.Harmony" Optional="true" />
     <DependedModule Id="Native" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="SandBoxCore" DependentVersion="v1.5.7" Optional="false" />
+    <DependedModule Id="CustomBattle" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="Sandbox" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="Ironflesh" Optional="false" />
   </DependedModules>

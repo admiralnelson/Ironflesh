@@ -8,18 +8,18 @@ namespace Ironflesh;
 /// <summary>
 /// Module entry point. Models are registered in <see cref="OnGameStart"/>, which runs after every module's
 /// InitializeGameStarter, so Ironflesh wraps whatever model DADG (or anything else) registered last
-/// (DESIGN §5.1).
+/// (DESIGN §5.1). Behaviours added here are picked up afterwards (CS/Campaign.cs:1294,1318).
 /// </summary>
 public sealed class IronfleshSubModule : MBSubModuleBase
 {
     protected override void OnGameStart(Game game, IGameStarter gameStarterObject)
     {
         base.OnGameStart(game, gameStarterObject);
-        AsymHp.ResetProviders();   // never let a previous campaign's behaviours answer for this one
+        AsymHp.ResetState();   // never let a previous campaign's behaviours or flags answer for this one
         if (game.GameType is Campaign && gameStarterObject is CampaignGameStarter starter)
         {
             starter.AddModel<CharacterStatsModel>(new AsymHpCharacterStatsModel());
-            // Step 4: AddBehavior(new AsymHpCampaignBehavior()).
+            starter.AddBehavior(new AsymHpCampaignBehavior());
             // Step 5: AddBehavior(new IronfleshVeteranBehavior()) — sets AsymHp.BattleCountProvider.
             // Step 6: AddBehavior(new IronfleshBodyBehavior()) — sets AsymHp.BodyTermProvider.
         }
@@ -28,12 +28,16 @@ public sealed class IronfleshSubModule : MBSubModuleBase
     public override void OnGameEnd(Game game)
     {
         base.OnGameEnd(game);
-        AsymHp.ResetProviders();
+        AsymHp.ResetState();
     }
 
+    /// <summary>
+    /// Mission.AfterStart calls this after OnBeforeMissionBehaviorInitialize and before EarlyStart/AfterStart and
+    /// before any agent is created (MB/Mission.cs:3369-3383), so OnAgentBuild fires for every agent.
+    /// </summary>
     public override void OnMissionBehaviorInitialize(Mission mission)
     {
         base.OnMissionBehaviorInitialize(mission);
-        // Step 3: mission.AddMissionBehavior(new AsymHpMissionLogic()).
+        mission.AddMissionBehavior(new AsymHpMissionLogic());
     }
 }

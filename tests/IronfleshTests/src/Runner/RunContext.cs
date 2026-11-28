@@ -29,6 +29,15 @@ internal sealed class RunContext
     /// <summary>Hero.MainHero.MaxHitPoints on the same frame.</summary>
     public int? MainHeroMaxHpAtReady { get; set; }
 
+    /// <summary>
+    /// When true, IronfleshTestsSubModule adds a new <see cref="Driver.AgentProbe"/> to the next mission and stores it
+    /// in <see cref="Probe"/>. Armed by a test right before it opens a mission, disarmed when it is added.
+    /// </summary>
+    public bool ProbeArmed { get; set; }
+
+    /// <summary>The probe of the last mission opened while armed.</summary>
+    public Driver.AgentProbe? Probe { get; set; }
+
     /// <summary>Writes a result line for the running test; a failing one marks the test failed.</summary>
     public bool Result(string caseName, object? expected, object? actual, bool pass,
         params (string Key, object? Value)[] extra)

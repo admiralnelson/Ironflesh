@@ -26,9 +26,11 @@ internal static partial class AsymHp
 
     // ---- Wounded threshold (DESIGN §5.2 row 2): 20% of max instead of a flat 20 ----
     public const float WoundedFrac = 0.2f;
-    // Off until the party wounded-hero cache is kept in sync (DESIGN §5.2 row 2, review 2026-11-28): TroopRoster
-    // caches _totalWoundedHeroes and only updates it on HP writes (TroopRoster.cs:632-636), but a scaled limit
-    // also moves when max HP changes. While false, the wounded limit is forwarded to BaseModel (vanilla 20).
+    // TroopRoster caches _totalWoundedHeroes and only updates it on HP writes (TroopRoster.cs:632-636), but a
+    // scaled limit also moves when max HP changes (DESIGN §5.2 row 2). So this stays false (the wounded limit is
+    // forwarded to BaseModel, vanilla 20) until AsymHpCampaignBehavior has a working roster resync: it turns the
+    // flag on at session launch, and ResetState turns it off at game start and end. Never set it true without
+    // that resync.
     public static bool ScaledWoundedLimit = false;
 
     // ---- Veteran growth (DESIGN §4.3.1) ----
@@ -86,6 +88,16 @@ internal static partial class AsymHp
     /// <summary>Body term of DESIGN §4.4.2 from snapshotted 0..1 values; 0 for an average body.</summary>
     public static float BodyTerm(float height01, float build01, float weight01)
         => BodyHeightPts * (height01 - 0.5f) + BodyBuildPts * (build01 - 0.5f) + BodyWeightPts * (weight01 - 0.5f);
+
+    /// <summary>
+    /// Campaign troop agent max HP with the Sandbox party-leader perk bonus scaled by base/100 (DESIGN §4.1, §5.2
+    /// row 3). <paramref name="healthLimit"/> is the agent's HealthLimit after
+    /// SandboxAgentStatCalculateModel.InitializeAgentStats: <paramref name="baseHp"/> plus a flat bonus that was
+    /// sized for a 100-HP troop (SandboxAgentStatCalculateModel.cs:600-675). A limit at or below the base (no
+    /// bonus) is returned unchanged.
+    /// </summary>
+    public static float ScalePartyPerkBonus(float baseHp, float healthLimit)
+        => healthLimit <= baseHp ? healthLimit : baseHp + (healthLimit - baseHp) * baseHp / VanillaBaseHp;
 
     /// <summary>Scaled wounded limit (DESIGN §5.2 row 2): WoundedFrac of max HP, at least 1.</summary>
     public static int WoundedLimit(int maxHp) => Math.Max(1, MathF.Round(WoundedFrac * maxHp));

@@ -71,10 +71,19 @@ internal sealed class TestRunner
             Kind = UnitKind.Setup, Group = null, Name = "wait_main_menu", Factory = () => MenuDriver.WaitForMenu(_ctx),
         });
 
+        // Group order is the enum order: None (menu), NewCampaign, CustomBattle. Between two game groups the previous
+        // game is ended before the next setup; after the last group the summary and done marker come first, then
+        // the game is ended (order: summary, done, EndGame, quit).
         Unit? deferredTeardown = null;
         foreach (var group in selected.GroupBy(t => t.Setup).OrderBy(g => (int)g.Key))
         {
             TestSetup setup = group.Key;
+            if (setup != TestSetup.None && deferredTeardown != null)
+            {
+                _units.Add(deferredTeardown);
+                deferredTeardown = null;
+            }
+
             if (setup == TestSetup.NewCampaign)
             {
                 _units.Add(new Unit
@@ -83,16 +92,20 @@ internal sealed class TestRunner
                     Factory = () => MenuDriver.StartNewCampaign(_ctx).Concat(CreationDriver.CreateCharacter(_ctx)),
                 });
             }
+            else if (setup == TestSetup.CustomBattle)
+            {
+                _units.Add(new Unit
+                {
+                    Kind = UnitKind.Setup, Group = setup, Name = "setup_custom_battle",
+                    Factory = () => MenuDriver.StartCustomBattleGame(_ctx),
+                });
+            }
 
             foreach (ITest test in group)
                 _units.Add(new Unit { Kind = UnitKind.Test, Group = setup, Test = test, Name = test.Name, Factory = () => test.CreateSteps(_ctx) });
 
             if (setup != TestSetup.None)
             {
-                // Between groups the game must be ended before the next setup; after the last group the summary
-                // and done marker come first, then the game is ended (task order: summary, done, EndGame, quit).
-                if (deferredTeardown != null)
-                    _units.Add(deferredTeardown);
                 deferredTeardown = new Unit
                 {
                     Kind = UnitKind.Teardown, Group = setup, Name = "teardown_" + setup,
@@ -255,6 +268,9 @@ internal sealed class TestRunner
         switch (unit.Kind)
         {
             case UnitKind.Test:
+                // A failed test must not leave an armed probe for the next mission or hold its mission's agents.
+                _ctx.ProbeArmed = false;
+                _ctx.Probe = null;
                 _failed++;
                 _ctx.Writer.Write("test_end", ("test", unit.Name), ("pass", false),
                     ("seconds", Math.Round(_clock.Elapsed.TotalSeconds - _unitStart, 2)));
