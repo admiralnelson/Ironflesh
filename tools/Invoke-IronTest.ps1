@@ -95,6 +95,7 @@ $bannerlordConfig = Join-Path $configDir 'BannerlordConfig.txt'
 $engineConfig = Join-Path $configDir 'engine_config.txt'
 $logDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Mount and Blade II Bannerlord\logs'
 $crashDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Mount and Blade II Bannerlord\crashes'
+$saveDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Mount and Blade II Bannerlord\Game Saves'
 
 $runsRoot = Join-Path $repo 'out\test-runs'
 $pendingMarker = Join-Path $runsRoot 'pending-restore.txt'
@@ -499,6 +500,7 @@ try {
         Write-Plan "wait for $doneFile, process exit, or $timeoutSeconds s (in-game global timeout $gameTimeoutSeconds s); then $GraceAfterDoneSeconds s grace to quit"
         Write-Plan "on timeout: kill the launched pid by handle, then Bannerlord / Bannerlord.Native, then Watchdog started during this run with Path under $GameDir"
         Write-Plan "collect $resultFile, rgl_log_<pid>, rgl_log_errors_<pid>, watchdog_log_<pid> from $logDir, new dumps from $crashDir, starter_log.txt"
+        Write-Plan "check $saveDir for ironflesh_test_*.sav left by veteran_save_roundtrip (its in-game cleanup deletes the save; this only warns)"
         if ($KeepTestModule) { Write-Plan "keep $testModTarget (-KeepTestModule)" } else { Write-Plan "remove $testModTarget" }
         Write-Plan 'print the JSON-lines summary and exit 0/1/2/3'
         Stop-Harness 0 'dry run complete'
@@ -565,6 +567,11 @@ try {
         foreach ($c in $newCrashes) { Copy-Item -LiteralPath $c.FullName -Destination $crashOut -Recurse -Force }
         Write-Step "new crash entries: $($newCrashes.Name -join ' ')" 'Red'
     }
+
+    # veteran_save_roundtrip deletes its save in its cleanup unit (TESTING section 3.7). Warn only: the script never deletes
+    # anything in the user's save folder.
+    $leftSaves = @(Get-ChildItem -LiteralPath $saveDir -Filter 'ironflesh_test_*.sav' -File -ErrorAction SilentlyContinue)
+    if ($leftSaves) { Write-Warn "test saves left in ${saveDir}: $($leftSaves.Name -join ' ') (safe to delete)" }
 
     # Clean-exit check (informational): rgl_log_16588:3119/3131, watchdog_log_7964.
     $rglCopy = Join-Path $runDir "rgl_log_$($process.Id).txt"

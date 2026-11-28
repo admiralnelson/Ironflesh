@@ -20,7 +20,7 @@ public sealed class IronfleshSubModule : MBSubModuleBase
         {
             starter.AddModel<CharacterStatsModel>(new AsymHpCharacterStatsModel());
             starter.AddBehavior(new AsymHpCampaignBehavior());
-            // Step 5: AddBehavior(new IronfleshVeteranBehavior()) — sets AsymHp.BattleCountProvider.
+            starter.AddBehavior(new IronfleshVeteranBehavior());   // sets AsymHp.BattleCountProvider (DESIGN §4.3)
             // Step 6: AddBehavior(new IronfleshBodyBehavior()) — sets AsymHp.BodyTermProvider.
         }
     }

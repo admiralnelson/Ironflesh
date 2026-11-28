@@ -11,7 +11,7 @@ namespace IronfleshTests.Runner;
 /// </summary>
 internal sealed class TestRunner
 {
-    private enum UnitKind { Setup, Test, Teardown, Finish, Shutdown }
+    private enum UnitKind { Setup, Test, Cleanup, Teardown, Finish, Shutdown }
 
     private sealed class Unit
     {
@@ -102,7 +102,18 @@ internal sealed class TestRunner
             }
 
             foreach (ITest test in group)
+            {
                 _units.Add(new Unit { Kind = UnitKind.Test, Group = setup, Test = test, Name = test.Name, Factory = () => test.CreateSteps(_ctx) });
+                // Per-test cleanup (ITestCleanup): always runs right after its test, like a teardown.
+                if (test is ITestCleanup cleanup)
+                {
+                    _units.Add(new Unit
+                    {
+                        Kind = UnitKind.Cleanup, Group = setup, Name = test.Name + "/cleanup",
+                        Factory = () => cleanup.CreateCleanupSteps(_ctx),
+                    });
+                }
+            }
 
             if (setup != TestSetup.None)
             {
@@ -280,6 +291,7 @@ internal sealed class TestRunner
                 if (unit.Group is { } g) _failedGroups.Add(g);
                 else _abortAll = true;
                 break;
+            case UnitKind.Cleanup:
             case UnitKind.Teardown:
             case UnitKind.Finish:
                 _harnessErrors++;

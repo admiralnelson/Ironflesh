@@ -22,7 +22,7 @@ Section numbers refer to `DESIGN.md`.
 ## Step 2: core HP model (DESIGN §4, §5.1-1)
 
 - [x] `AsymHp`: every formula constant in one place (DESIGN §4.3.7, §4.4.5):
-      (HP, Veteran and body constants are in; honour-rule and seeding constants come with step 5,
+      (all in, including the honour-rule and seeding constants added with step 5, except
       `NormaliseHeightByGender` with step 6. Also `VanillaBaseHp` and `ScaledWoundedLimit`, see below.)
       - HP: `TroopBase`, `TroopPerLevel`, `TroopMeleeDiv`, `TroopMin`, `TroopMax`, `HeroBase`, `HeroVigorMul`,
         `HeroSkillDiv`, `MeleeShare`, `LeadershipShare`, `HeroPerkScale`, `WoundedFrac`, `PresenceEnabled`
@@ -46,7 +46,7 @@ Section numbers refer to `DESIGN.md`.
 ## Step 2b: automated tests (docs/TESTING.md)
 
 - [x] Split `AsymHp` into `AsymHp.Math.cs` (constants, pure functions) and `AsymHp.Game.cs` (adapters).
-- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests at step 2b (114 after steps 3-4, the step 3-4 harness tests and the review fixes), `dotnet test tests/Ironflesh.Tests`.
+- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests at step 2b (114 after steps 3-4 and the review fixes, 186 after step 5, 190 with its in-game test surface), `dotnet test tests/Ironflesh.Tests`.
 - [x] Layer 2 module `tests/IronfleshTests`: step runner, menu and character-creation drivers, and the tests
       `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`
       and `wounded_limit_vanilla` (renamed `wounded_limit` in Step 4). It builds, but has **never run in game**.
@@ -65,7 +65,8 @@ Section numbers refer to `DESIGN.md`.
 - [x] Player campaign battle without `CampaignDriver`: `campaign_battle_hp` spawns a looter party next to the main
       party and opens the battle the way the encounter menu's Attack does (TESTING §3.6 as built). Built, **not run
       in game**.
-- [ ] `CampaignDriver` (time skip, AI battles, save and reload) and `smoke_dadg`. The
+- [ ] A general `CampaignDriver` and `smoke_dadg`. An AI battle with a time fast-forward and a save round trip
+      exist since step 5 inside `veteran_ai_battle` and `veteran_save_roundtrip` (TESTING §3.6-3.7). The
       `smoke_dadg` test is blocked by UIExtenderEx v3.0.3. A full old-save fixture test is not planned (user
       decision 2026-11-28); `hp_clamp` simulates it.
 
@@ -77,8 +78,8 @@ Built 2026-11-28 in `src/Ironflesh/AsymHpMissionLogic.cs`; checked against code,
       call and are filtered by `IsHuman`):
       - [x] campaign: scale the Sandbox flat party-perk bonus by `BaseHP/100`
             (`AsymHp.ScalePartyPerkBonus`, rounded; Health kept full; heroes untouched);
-      - [ ] campaign: mark that the main hero got an agent in the current `MapEvent` (before the `IsHero` return).
-            Only a marked hook comment; implemented with Step 5;
+      - [x] campaign: mark that the main hero got an agent in the current `MapEvent` (before the `IsHero` return):
+            `IronfleshVeteranBehavior.MarkMainHeroFought(MapEvent.PlayerMapEvent)`, built with Step 5;
       - [x] custom battle (`CustomGame` or a subclass, matched by type name; not multiplayer, not `EditorGame` or
             other mods' game types): `BaseHealthLimit`, `HealthLimit` and `Health`
             = `round(TroopCore(agent.Character))` for every human, generals included.
@@ -103,7 +104,7 @@ Built 2026-11-28 in `src/Ironflesh/AsymHpCampaignBehavior.cs`; checked against c
       (moved here from Step 6 because the first run showed 36/43). Step 6 must refill again after its snapshot.
 - [ ] Optional: top up all heroes once on a new campaign, after the body sweep (DESIGN §6.10).
 - [x] Clear static state in `OnGameEnd` (and `OnGameStart`): `AsymHp.ResetState()` resets the providers and
-      `ScaledWoundedLimit`. There is no static `Instance` yet.
+      `ScaledWoundedLimit`; since step 5 also `IronfleshVeteranBehavior.Instance`.
 - [x] Resync the party wounded-hero cache (`TroopRoster._totalWoundedHeroes`) through a cached reflection delegate to
       the private `TroopRoster.InitializeCachedData` (`TroopRoster.cs:146`), for the member and prison rosters of
       `MobileParty.All` and `Settlement.All`: on session launch and hourly; for the involved parties at
@@ -121,29 +122,45 @@ Built 2026-11-28 in `src/Ironflesh/AsymHpCampaignBehavior.cs`; checked against c
 
 ## Step 5: Veteran behaviour (DESIGN §4.3)
 
-- [ ] `IronfleshVeteranBehavior`: battle counter `Dictionary<string,int>` keyed by `Hero.StringId`
+Built 2026-11-28 in `src/Ironflesh/IronfleshVeteranBehavior.cs` (rule and seeds as pure functions in
+`AsymHp.Math.cs`); checked against code, **unverified in game** (DESIGN §4.3 "As built").
+
+- [x] `IronfleshVeteranBehavior`: battle counter `Dictionary<string,int>` keyed by `Hero.StringId`
       (`Ironflesh_Battles_v1`) plus the fractional-remainder dictionary (empty in v1). Remove both entries on
       `HeroKilledEvent`.
-- [ ] Initial strengths: add `GetCustomStrength` per side on `OnPartyAddedToMapEventEvent`; drop the cache at
+- [x] Initial strengths: record `GetCustomStrength` per party (a rejoin overwrites) on `OnPartyAddedToMapEventEvent`, summed per side; drop the cache at
       `MapEventEnded`; fall back to `StrengthRatio` when loaded mid-battle.
-- [ ] Honourable rule at `MapEventEnded`, per side:
+- [x] Honourable rule at `MapEventEnded`, per side:
       - not an errand: only the raid **attacker** is excluded; forcing volunteers or supplies are excluded;
       - `HasWinner` (losses count), casualty strength > 0, `E0 ≥ 3.0`, `D ≥ 0.5`;
       - a siege assault side also counts when long (`SiegeStartTime.ElapsedDaysUntilNow` ≥ `SiegeLongDays` = 7) or gruesome (own casualties ≥ 25%
         of own F0).
-- [ ] Hero filter: `Troops ∪ WoundedInBattle`; skip heroes wounded before the battle and `DiedInBattle`; main hero
+- [x] Hero filter: `Troops ∪ WoundedInBattle`; skip heroes already wounded when their party joined (recorded at the join, not `IsWounded` at the end) and `DiedInBattle`; main hero
       only with the mission mark.
-- [ ] Display: "Battle difficulty: N (label)" at `MapEventStarted` and on the player's late join; post-battle
+- [x] Display: "Battle difficulty: N (label)" at `MapEventStarted` and on the player's late join; post-battle
       "Veteran battle counted: X -> Y" or "Battle not counted: <reason>".
-- [ ] Tuning log for every event: type, F0, E0, D, `StrengthRatio`, casualties, siege days and kill counters,
+- [x] Tuning log for every event: type, F0, E0, D, `StrengthRatio`, casualties, siege days and kill counters,
       decision.
-- [ ] Seeding:
+- [x] Seeding:
       - `SeedAll` by age at `OnNewGameCreatedPartialFollowUpEndEvent`, and at `OnGameLoadedEvent` when the
         `__seeded` sentinel is missing;
       - main hero = 0 at `OnCharacterCreationIsOverEvent` `i == 0`;
       - main hero on an existing save from `IStatisticsCampaignBehavior` (won + lost − villagesRaided), fallback to
         the age seed;
       - `HeroCreated` by age, `HeroComesOfAgeEvent` = 0.
+- [x] Unit tests: `BattleRuleTests` (worked examples, raid, errand, no winner, no fighting, hard sieges, start-of-
+      battle check, fallback, underdog weight, labels), `VeteranSeedTests` (age and statistics seeds, behaviour
+      instance, `SyncData` keys) and `RecentBufferTests` (the test-surface ring buffer); 190 offline tests in total.
+- [x] In-game tests written (TESTING §5.2 row "Step 5", §3.6-3.7 as built), **not run in game yet**:
+      `veteran_seeding`, `veteran_death_cleanup`, `veteran_player_battle` (won with `SetOverrideWinner` after the
+      enemy agents are struck down), `veteran_ai_battle` (looters vs a lord party, time fast-forwarded) and
+      `veteran_save_roundtrip` (save, `EndGame`, load, compare, delete). They read the behaviour's test surface
+      (`MessagesSince`, `BattlesSince` records, `TryGetInitial`, `Battles`, `Fractions`). `hero_hp_fresh` now reads
+      the battle count from the behaviour. The shared battle code moved to `Driver/CampaignBattleDriver.cs`; the
+      runner gained per-test cleanup units (`ITestCleanup`), used by `veteran_player_battle`, `veteran_ai_battle` and
+      `veteran_save_roundtrip`. Both battle tests follow late joiners with `JoinTracker`; `veteran_player_battle`
+      sizes its looters against the parties that may join and fails `counted_path_exercised` on a "too easy" start.
+- [ ] First run of the step 5 in-game tests; then tune the thresholds and label cut-offs from the tuning log.
 
 ## Step 6: body snapshot behaviour (DESIGN §4.4)
 

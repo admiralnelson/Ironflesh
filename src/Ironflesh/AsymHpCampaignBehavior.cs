@@ -107,7 +107,33 @@ public sealed class AsymHpCampaignBehavior : CampaignBehaviorBase
 
     private void OnPerkOpened(Hero hero, PerkObject perk) => ResyncHero(hero);
 
-    private static void ResyncHero(Hero? hero)
+    /// <summary>
+    /// Recounts every roster after a bulk max-HP change made outside this behaviour (the Veteran seeding at session
+    /// launch). No-op while the scaled limit is off. Guarded.
+    /// </summary>
+    internal static void ResyncAllRosters(string handler)
+    {
+        if (AsymHp.ScaledWoundedLimit)
+            GuardResync(handler, () => WoundedCacheResync.ResyncAll());
+    }
+
+    /// <summary>
+    /// Recounts the given rosters once each, after the max HP of heroes in them moved (the Veteran credit of a whole
+    /// MapEvent). No-op while the scaled limit is off. Guarded.
+    /// </summary>
+    internal static void ResyncParties(IEnumerable<PartyBase> parties)
+    {
+        if (!AsymHp.ScaledWoundedLimit)
+            return;
+        GuardResync(nameof(ResyncParties), () =>
+        {
+            foreach (PartyBase party in parties)
+                WoundedCacheResync.ResyncParty(party);
+        });
+    }
+
+    /// <summary>Recounts a hero's party and prison rosters after its max HP moved. Also used by the Veteran behaviour.</summary>
+    internal static void ResyncHero(Hero? hero)
     {
         if (!AsymHp.ScaledWoundedLimit || hero == null)
             return;

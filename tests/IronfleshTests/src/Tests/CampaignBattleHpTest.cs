@@ -1,21 +1,11 @@
-using System.Diagnostics;
-using Helpers;
 using Ironflesh;
 using IronfleshTests.Driver;
 using IronfleshTests.Runner;
 using TaleWorlds.CampaignSystem;
-using TaleWorlds.CampaignSystem.Actions;
 using TaleWorlds.CampaignSystem.CharacterDevelopment;
-using TaleWorlds.CampaignSystem.Encounters;
-using TaleWorlds.CampaignSystem.GameMenus;
-using TaleWorlds.CampaignSystem.GameState;
-using TaleWorlds.CampaignSystem.MapEvents;
 using TaleWorlds.CampaignSystem.Party;
-using TaleWorlds.CampaignSystem.Party.PartyComponents;
-using TaleWorlds.CampaignSystem.Settlements;
 using TaleWorlds.Core;
 using TaleWorlds.Library;
-using TaleWorlds.Localization;
 using TaleWorlds.MountAndBlade;
 
 namespace IronfleshTests.Tests;
@@ -34,33 +24,20 @@ namespace IronfleshTests.Tests;
 /// MB/Agent.cs:1268-1283; heroes skip the Sandbox write at :65-77).
 /// </para>
 /// <para>
-/// Encounter sequence (each call verified against decompiled code, runtime unverified until the first run):
-/// PlayerEncounter.RestartPlayerEncounter(defender, attacker) + StartBattle + Update, as a quest starts a field
-/// battle (MerchantArmyOfPoachersIssueBehavior.cs:716-720), then MenuHelper.EncounterAttackConsequence
-/// (Helpers/MenuHelper.cs:211-316), the encounter menu's Attack consequence: for a field battle it picks the map
-/// patch scene, calls CampaignMission.OpenBattleMission(rec), PlayerEncounter.StartAttackMission and
-/// MapEvent.BeginWait, and never reads its MenuCallbackArgs. The menu conversation path (encounter_meeting →
-/// DoMeeting, PlayerEncounter.cs:1009-1056) is skipped on purpose, because it needs the conversation UI. No game
-/// menu is opened, so nothing reacts when the mission returns to the map; the test ends the mission and closes the
-/// encounter itself (PlayerEncounter.Finish, :849-901, which with no winner goes through LeaveBattle to finalise the
-/// map event), then removes the looters (DestroyPartyAction.Apply).
+/// Encounter sequence (ran in game on 2026-11-28): <see cref="CampaignBattleDriver"/>, shared with
+/// veteran_player_battle. PlayerEncounter.RestartPlayerEncounter(defender, attacker) + StartBattle + Update, as a
+/// quest starts a field battle, then MenuHelper.EncounterAttackConsequence, the encounter menu's Attack consequence.
+/// The menu conversation path (encounter_meeting → DoMeeting, PlayerEncounter.cs:1009-1056) is skipped on purpose,
+/// because it needs the conversation UI. No game menu is opened, so nothing reacts when the mission returns to the
+/// map; the test ends the mission and closes the encounter itself with no winner (PlayerEncounter.Finish →
+/// LeaveBattle), then removes the looters.
 /// </para>
 /// </summary>
 internal sealed class CampaignBattleHpTest : ITest
 {
     public const int Recruits = 10;
     public const int Looters = 12;
-    public const string LooterTroopId = "looter";
-    public const string LooterClanId = "looters";
     public const string LooterPartyId = "ironflesh_test_looters";
-
-    public const double MissionLoadTimeoutSeconds = 300;
-    public const double SpawnTimeoutSeconds = 120;
-    /// <summary>Spawning counts as settled when no new agent appeared for this long (unverified need).</summary>
-    public const double SpawnQuietSeconds = 15;
-    public const double DeploymentGapSeconds = 3;
-    public const double AfterDeploymentQuietSeconds = 5;
-    public const double EndMissionTimeoutSeconds = 120;
     public const int MaxMismatchLines = 20;
 
     /// <summary>
@@ -95,8 +72,7 @@ internal sealed class CampaignBattleHpTest : ITest
 
     private sealed class State
     {
-        public MobileParty? Looters;
-        public int ExpectedHumans;
+        public CampaignBattleDriver Driver = new("campaign_battle");
         public int HeroHp, HeroMaxHp;
         public bool HeroHasOtherHpPerks;
     }
@@ -104,7 +80,7 @@ internal sealed class CampaignBattleHpTest : ITest
     public IEnumerable<Step> CreateSteps(RunContext ctx)
     {
         var s = new State();
-        var clock = Stopwatch.StartNew();
+        CampaignBattleDriver d = s.Driver;
 
         // One step, so the looters are created and the encounter is opened in the same map frame: no campaign tick
         // (AI or EncounterManager.HandleEncounters) runs while the looter party sits on the main party without an
@@ -115,41 +91,12 @@ internal sealed class CampaignBattleHpTest : ITest
             StartBattle(ctx, s);
         });
 
-        yield return MissionWait.ForMission(ctx, "wait_mission", MissionLoadTimeoutSeconds);
-
-        yield return WaitSpawned(ctx, s, clock, "wait_spawned", SpawnQuietSeconds);
-        yield return WaitOnce(DeploymentGapSeconds, "deployment_gap");
-
-        // Same handling as custom_battle_hp: SandBoxMissions.OpenBattleMission adds a BattleDeploymentHandler
-        // (SandBox/SandBoxMissions.cs:821), a DeploymentHandler subclass. Not needed for the HP values, which are set
-        // at spawn, so a failure is logged and the test goes on.
-        yield return Step.Once("finish_deployment", () =>
-        {
-            Mission mission = Mission.Current;
-            if (mission == null || mission.IsDeploymentFinished)
-            {
-                ctx.Info("deployment", "already finished");
-                return;
-            }
-            DeploymentHandler? handler = mission.GetMissionBehavior<DeploymentHandler>();
-            if (handler == null)
-            {
-                ctx.Info("deployment", "no DeploymentHandler");
-                return;
-            }
-            try
-            {
-                handler.FinishDeployment();
-                ctx.Info("deployment", "FinishDeployment called", ("handler", handler.GetType().FullName));
-            }
-            catch (Exception ex)
-            {
-                ctx.Info("deployment", "FinishDeployment threw", ("error", ex.GetType().Name + ": " + ex.Message));
-            }
-        });
-
+        yield return d.WaitMission(ctx);
+        yield return d.WaitSpawned(ctx, "wait_spawned", CampaignBattleDriver.SpawnQuietSeconds);
+        yield return CampaignBattleDriver.WaitOnce(CampaignBattleDriver.DeploymentGapSeconds, "deployment_gap");
+        yield return CampaignBattleDriver.FinishDeployment(ctx);
         // Agents that spawn only after deployment (unverified whether any do) are probed too.
-        yield return WaitSpawned(ctx, s, clock, "wait_after_deployment", AfterDeploymentQuietSeconds);
+        yield return d.WaitSpawned(ctx, "wait_after_deployment", CampaignBattleDriver.AfterDeploymentQuietSeconds);
 
         // An exception in Assert is recorded as a failed case instead of failing the unit, so end_mission and
         // finish_encounter still close the mission and the encounter.
@@ -167,55 +114,17 @@ internal sealed class CampaignBattleHpTest : ITest
             }
         });
 
-        bool endRequested = false;
-        yield return new Step("end_mission", () =>
-        {
-            ctx.ProbeArmed = false;
-            if (!endRequested)
-            {
-                endRequested = true;
-                Mission.Current?.EndMission();
-                return StepResult.Continue;
-            }
-            // MissionState pops back to MapState once the mission is over (MissionState.cs:109-114).
-            if (Mission.Current != null || !(GameStateManager.Current?.ActiveState is MapState))
-                return StepResult.Continue;
-            ctx.Probe = null;   // drop the ended mission's agents; on failure TestRunner.FailUnit clears it
-            return StepResult.Done;
-        }, EndMissionTimeoutSeconds);
-
-        yield return Step.Once("finish_encounter", () => FinishEncounter(ctx, s));
+        yield return CampaignBattleDriver.EndMission(ctx);
+        yield return Step.Once("finish_encounter", () => d.FinishEncounter(ctx, playerVictory: false));
+        yield return CampaignBattleDriver.WaitBackOnMap(ctx);
     }
 
     /// <summary>Recruits and perks for the main party, then a looter party at the main party's position.</summary>
     private static void Prepare(RunContext ctx, State s)
     {
-        if (!(GameStateManager.Current?.ActiveState is MapState))
-            throw new InvalidOperationException("MapState is not active");
-        if (PlayerEncounter.Current != null || MobileParty.MainParty.MapEvent != null)
-            throw new InvalidOperationException("an encounter or map event is already running");
+        CampaignBattleDriver.RequireOpenMap(requireHealthyHero: true);
+        CampaignBattleDriver.StopTime(ctx);
         Hero hero = Hero.MainHero;
-        if (hero.IsWounded)
-            throw new InvalidOperationException($"main hero is wounded ({hero.HitPoints}/{hero.MaxHitPoints})");
-        if (MobileParty.MainParty.IsCurrentlyAtSea)
-            throw new InvalidOperationException("main party is at sea; the test needs a land battle");
-        // An open game menu would refresh when the mission returns to the map, and PlayerEncounter.Finish would call
-        // GameMenu.ExitToLast on it (PlayerEncounter.cs:854-858). A settlement always has its menu open, and
-        // LeaveSettlementAction alone does not close it, so both are refused: a new campaign starts on the open map.
-        if (Campaign.Current.CurrentMenuContext != null)
-            throw new InvalidOperationException("a game menu is open: "
-                                                + (Campaign.Current.CurrentMenuContext.GameMenu?.StringId ?? "?"));
-        if (MobileParty.MainParty.CurrentSettlement != null)
-            throw new InvalidOperationException("main party is in settlement "
-                                                + MobileParty.MainParty.CurrentSettlement.StringId);
-
-        // Stop campaign time: EncounterManager.HandleEncounters does nothing in Stop (EncounterManager.cs:27), so no
-        // native encounter can start before RestartPlayerEncounter. The setter is ignored while TimeControlModeLock
-        // is set (Campaign.cs:364-372), so the resulting mode is logged.
-        CampaignTimeControlMode before = Campaign.Current.TimeControlMode;
-        Campaign.Current.TimeControlMode = CampaignTimeControlMode.Stop;
-        ctx.Info("time_control", Campaign.Current.TimeControlMode.ToString(), ("before", before.ToString()),
-            ("locked", Campaign.Current.TimeControlModeLock));
 
         CharacterObject recruit = hero.Culture?.BasicTroop ?? CharacterObject.Find("imperial_recruit")
                                   ?? throw new InvalidOperationException("no basic troop found");
@@ -237,59 +146,20 @@ internal sealed class CampaignBattleHpTest : ITest
         }
         s.HeroHasOtherHpPerks = OtherHpPerks().Any(hero.GetPerkValue);
 
-        // BanditPartyComponent.CreateLooterParty (BanditPartyComponent.cs:111-115) with no template gives an empty
-        // roster at the given position (:28-37); ActualClan is set from the args (:150-155). The related settlement
-        // is only its home (:54-61); the nearest town or village is used, as the spawn behaviour uses one
-        // (BanditSpawnCampaignBehavior.cs:399-403, 444-453).
-        Clan clan = Clan.BanditFactions.FirstOrDefault(c => c.StringId == LooterClanId)
-                    ?? throw new InvalidOperationException("looter clan not found");
-        CharacterObject looter = CharacterObject.Find(LooterTroopId)
-                                 ?? throw new InvalidOperationException("looter troop not found");
-        CampaignVec2 position = MobileParty.MainParty.Position;
-        Settlement home = Settlement.All.Where(x => x.IsTown || x.IsVillage)
-                              .OrderBy(x => x.Position.DistanceSquared(position)).FirstOrDefault()
-                          ?? throw new InvalidOperationException("no town or village found");
-        MobileParty party = BanditPartyComponent.CreateLooterParty(LooterPartyId, clan, home, false, null, position);
-        party.MemberRoster.AddToCounts(looter, Looters);
-        s.Looters = party;
-
+        MobileParty party = s.Driver.SpawnLootersAtMainParty(ctx, LooterPartyId, Looters);
         ctx.Stage("campaign_battle_prepared", ("recruit", recruit.StringId),
             ("main_party_healthy", PartyBase.MainParty.NumberOfHealthyMembers),
-            ("looter_party", party.StringId), ("looters", party.MemberRoster.TotalManCount), ("home", home.StringId),
-            ("other_hp_perks", s.HeroHasOtherHpPerks));
+            ("looter_party", party.StringId), ("looters", party.MemberRoster.TotalManCount),
+            ("home", party.HomeSettlement?.StringId), ("other_hp_perks", s.HeroHasOtherHpPerks));
     }
 
     private static void StartBattle(RunContext ctx, State s)
     {
-        MobileParty looters = s.Looters ?? throw new InvalidOperationException("looter party missing");
-
-        // RestartPlayerEncounter(defenderParty, attackerParty) (PlayerEncounter.cs:577-585): player attacks.
-        PlayerEncounter.RestartPlayerEncounter(looters.Party, PartyBase.MainParty, forcePlayerOutFromSettlement: false);
-        PlayerEncounter.StartBattle();   // FieldBattleEventComponent for two mobile parties (:759-761)
-        PlayerEncounter.Update();        // Begin → Wait (:998-1007)
-
-        MapEvent battle = PlayerEncounter.Battle ?? throw new InvalidOperationException("PlayerEncounter.Battle is null");
-        // One fail line only: a wrong side throws (TestRunner.FailUnit writes it), a right side writes a pass line.
-        if (battle.PlayerSide != BattleSideEnum.Attacker)
-            throw new InvalidOperationException($"player_side: expected Attacker, got {battle.PlayerSide}");
-        ctx.Result("player_side", BattleSideEnum.Attacker.ToString(), battle.PlayerSide.ToString(), true);
-
-        // Other parties near the battle may join (AddNearbyPartiesToPlayerMapEvent, :763-765); every involved
-        // party's healthy members are expected to spawn (battle size permitting).
-        var parties = battle.InvolvedParties.ToList();
-        s.ExpectedHumans = parties.Sum(p => p.NumberOfHealthyMembers);
-        ctx.Info("involved_parties", parties.Count,
-            ("parties", parties.Select(p => $"{p.Id}:{p.Side}:{p.NumberOfHealthyMembers}").ToArray()));
-
+        s.Driver.StartPlayerAttack(ctx);
         s.HeroHp = Hero.MainHero.HitPoints;
         s.HeroMaxHp = Hero.MainHero.MaxHitPoints;
-
-        ctx.Probe = null;
-        ctx.ProbeArmed = true;
-        // The encounter menu's Attack consequence. Its MenuCallbackArgs is only read on the settlement and siege
-        // branches (MenuHelper.cs:221-289), never for a field battle (:290-316).
-        MenuHelper.EncounterAttackConsequence(new MenuCallbackArgs((MenuContext?)null, TextObject.GetEmpty()));
-        ctx.Stage("campaign_battle_start", ("expected_humans", s.ExpectedHumans), ("hero_hp", s.HeroHp),
+        s.Driver.OpenMission(ctx);
+        ctx.Stage("campaign_battle_start", ("expected_humans", s.Driver.ExpectedHumans), ("hero_hp", s.HeroHp),
             ("hero_max_hp", s.HeroMaxHp));
     }
 
@@ -298,9 +168,9 @@ internal sealed class CampaignBattleHpTest : ITest
         probe.Flush();
         List<ProbedAgent> humans = probe.Agents.Where(a => a.IsHuman && a.Character is CharacterObject).ToList();
         PartyBase main = PartyBase.MainParty;
-        PartyBase? looterParty = s.Looters?.Party;
+        PartyBase? looterParty = s.Driver.Looters?.Party;
 
-        ctx.Result("humans_spawned", s.ExpectedHumans, humans.Count, humans.Count > 0,
+        ctx.Result("humans_spawned", s.Driver.ExpectedHumans, humans.Count, humans.Count > 0,
             ("attackers", humans.Count(a => a.Side == BattleSideEnum.Attacker)),
             ("defenders", humans.Count(a => a.Side == BattleSideEnum.Defender)),
             ("note", "expected = healthy members of every involved party; the battle size may spawn fewer"));
@@ -420,62 +290,5 @@ internal sealed class CampaignBattleHpTest : ITest
         ctx.Equal("agent_mismatches", 0, mismatches, ("humans", humans.Count), ("heroes", heroes.Count));
     }
 
-    /// <summary>
-    /// Back on the map: close the encounter and remove the looters if they still exist. The mission produced no
-    /// result, so PlayerEncounter.Finish (PlayerEncounter.cs:849-901, 1350-1353) finds no winner and its
-    /// FieldBattleEventComponent calls PlayerEncounter.LeaveBattle (FieldBattleEventComponent.cs:301-307), which
-    /// finalises the map event because the main party leads its side (PlayerEncounter.cs:1392-1403).
-    /// </summary>
-    private static void FinishEncounter(RunContext ctx, State s)
-    {
-        bool hadEncounter = PlayerEncounter.Current != null;
-        if (hadEncounter)
-            PlayerEncounter.Finish();
-        MobileParty? looters = s.Looters;
-        bool looterActive = looters != null && looters.IsActive;
-        if (looterActive)
-            DestroyPartyAction.Apply(null, looters);
-        ctx.Info("encounter_closed", hadEncounter, ("looters_destroyed", looterActive));
-        ctx.True("encounter_cleared", PlayerEncounter.Current == null && MobileParty.MainParty.MapEvent == null,
-            ("player_encounter", PlayerEncounter.Current != null), ("map_event", MobileParty.MainParty.MapEvent != null));
-        ctx.True("back_on_map", GameStateManager.Current?.ActiveState is MapState);
-    }
-
     private static bool Same(float actual, float expected) => Math.Abs(actual - expected) < 1e-3f;
-
-    private static Step WaitSpawned(RunContext ctx, State s, Stopwatch clock, string name, double quietSeconds)
-    {
-        int lastCount = -1;
-        double lastChange = 0;
-        return new Step(name, () =>
-        {
-            AgentProbe probe = ctx.Probe ?? throw new InvalidOperationException("probe missing");
-            probe.Flush();
-            double now = clock.Elapsed.TotalSeconds;
-            if (probe.Agents.Count != lastCount)
-            {
-                lastCount = probe.Agents.Count;
-                lastChange = now;
-            }
-            if (probe.Humans >= s.ExpectedHumans || now - lastChange > quietSeconds)
-            {
-                ctx.Stage("campaign_battle_" + name, ("humans", probe.Humans), ("expected", s.ExpectedHumans),
-                    ("agents", probe.Agents.Count));
-                return StepResult.Done;
-            }
-            return StepResult.Continue;
-        }, SpawnTimeoutSeconds);
-    }
-
-    private static Step WaitOnce(double seconds, string name)
-    {
-        bool waited = false;
-        return new Step(name, () =>
-        {
-            if (waited)
-                return StepResult.Done;
-            waited = true;
-            return StepResult.Wait(seconds);
-        });
-    }
 }

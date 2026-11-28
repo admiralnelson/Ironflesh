@@ -39,10 +39,31 @@ internal static partial class AsymHp
     // ---- Body shape (DESIGN §4.4.2): 12·(height01−0.5) + 10·(build01−0.5) [+ 0·(weight01−0.5)] ----
     public const float BodyHeightPts = 12f, BodyBuildPts = 10f, BodyWeightPts = 0f;
 
-    // ---- Honour rule: battle difficulty D (DESIGN §4.3.2) ----
+    // ---- Honour rule: battle difficulty D (DESIGN §4.3.2; evaluated by BattleRule below) ----
     // D = min(DCap, (E0 + s) / (F0 + s)), the vanilla StrengthRatio shape (MapEventSide.cs:341-367).
-    // DMin, MinEnemyStrength and MinCasualtyStrength come with BattleRule (PLAN step 5).
+    // DMin is the vanilla "Easy victory" line (PlayerBattleEndedLogEntry.cs:215). MinEnemyStrength 3 is about 5
+    // looters. All thresholds are unverified tuning (DESIGN §4.3.8 #2).
     public const float StrengthSmoothing = 10f, DCap = 10f;
+    public const float DMin = 0.5f, MinEnemyStrength = 3f, MinCasualtyStrength = 0f;
+    // Hard sieges count even below DMin: long (siege clock) or gruesome (own assault casualties vs own F0).
+    public const float SiegeLongDays = 7f, SiegeGruesomeFrac = 0.25f;
+    // Underdog weight: prepared, off in v1 (1.0). The option is 1.5 above D 1.5, the vanilla "Great odds" line
+    // (PlayerBattleEndedLogEntry.cs:214). Mutable for a later settings page.
+    public static float GreatOddsWeight = 1.0f;
+    public const float GreatOddsThreshold = 1.5f;
+    // Difficulty labels (Warband's six "tactical advantage" strings, our cut-offs; unverified tuning).
+    // Band i is the first cut with D >= LabelCuts[i]; below the last cut is "Greatly favored".
+    public static readonly float[] LabelCuts = { 2.0f, 1.33f, 1.1f, 0.9f, 0.5f };
+    public static readonly string[] LabelNames =
+        { "Outnumbered", "Major disadvantage", "Slight disadvantage", "Balanced", "Fair advantage", "Greatly favored" };
+
+    // ---- Battle-count seeding (DESIGN §4.3.5) ----
+    // battles0 = round(occ × min(SeedMaxBattles, SeedPerYear × max(0, Age − SeedAgeStart))).
+    public const float SeedPerYear = 3f, SeedAgeStart = 18f, SeedMaxBattles = 150f,
+                       SeedOccLord = 1.0f, SeedOccWanderer = 0.5f, SeedDiscount = 1.0f;
+    // Existing save without Ironflesh data: the main hero's statistics seed falls back to the age seed when the
+    // statistics show no battle but the player is clearly not new (clan tier > 0 or level > 5; unverified).
+    public const int SeedVeteranMinClanTier = 1, SeedVeteranMinLevel = 6;
 
     // ---- Vanilla troop power, mirrored for logs and tests (DefaultMilitaryPowerModel.GetDefaultTroopPower) ----
     // (2+t)(10+t)·0.02 with t = Tier for troops, t = Level/4 + 1 (integer division) for heroes, heroes ×1.5.
@@ -106,9 +127,167 @@ internal static partial class AsymHp
     public static float Difficulty(float e0, float f0)
         => Math.Min(DCap, (e0 + StrengthSmoothing) / (f0 + StrengthSmoothing));
 
+    /// <summary>Credit weight of a counted battle (DESIGN §4.3.2): GreatOddsWeight above GreatOddsThreshold, else 1.</summary>
+    public static float CreditWeight(float d) => d > GreatOddsThreshold ? GreatOddsWeight : 1f;
+
+    /// <summary>Label band of a difficulty: 0 = Outnumbered .. 5 = Greatly favored (DESIGN §4.3.2 labels).</summary>
+    public static int DifficultyBand(float d)
+    {
+        for (int i = 0; i < LabelCuts.Length; i++)
+            if (d >= LabelCuts[i])
+                return i;
+        return LabelCuts.Length;
+    }
+
+    /// <summary>English label of a difficulty (LabelNames). The behaviour localises it through TextObject.</summary>
+    public static string DifficultyLabel(float d) => LabelNames[DifficultyBand(d)];
+
+    /// <summary>Occupation factor of the age seed: lords 1.0, wanderers 0.5, everyone else 0.</summary>
+    public static float SeedOccupation(bool isLord, bool isWanderer)
+        => isLord ? SeedOccLord : isWanderer ? SeedOccWanderer : 0f;
+
+    /// <summary>
+    /// Age seed of the battle counter (DESIGN §4.3.5). Rounded with MathF.Round (half to even, MathF.cs:154-157).
+    /// </summary>
+    public static int AgeSeed(float age, float occupation)
+        => MathF.Round(occupation * Math.Min(SeedMaxBattles, SeedPerYear * Math.Max(0f, age - SeedAgeStart)));
+
+    /// <summary>"The player is clearly not new": clan tier > 0 or level > 5 (thresholds unverified).</summary>
+    public static bool PlayerLooksVeteran(int clanTier, int level)
+        => clanTier >= SeedVeteranMinClanTier || level >= SeedVeteranMinLevel;
+
+    /// <summary>
+    /// Statistics seed (DESIGN §4.3.5): floor(SeedDiscount × max(0, won + lost − villagesRaided)). Completed raids
+    /// count in both won and villagesRaided, so subtracting them removes them.
+    /// </summary>
+    public static int StatisticsSeed(int won, int lost, int villagesRaided)
+        => (int)Math.Floor(SeedDiscount * Math.Max(0, won + lost - villagesRaided));
+
+    /// <summary>
+    /// The main hero's seed on an existing save (DESIGN §4.3.5): the statistics seed; the age seed as a lord when the
+    /// statistics are unavailable, or show no battle while the player looks like a veteran.
+    /// </summary>
+    public static int MainHeroSeed(bool statisticsAvailable, int won, int lost, int villagesRaided,
+        bool looksVeteran, float age)
+    {
+        if (!statisticsAvailable || (won + lost == 0 && looksVeteran))
+            return AgeSeed(age, SeedOccLord);
+        return StatisticsSeed(won, lost, villagesRaided);
+    }
+
     /// <summary>Vanilla power of one healthy regular troop of the given tier.</summary>
     public static float TroopPower(int tier) => (float)((PowerTierA + tier) * (PowerTierB + tier)) * PowerScale;
 
     /// <summary>Vanilla power of one healthy hero of the given level.</summary>
     public static float HeroPower(int level) => TroopPower(level / HeroLevelsPerTier + 1) * HeroPowerMul;
+}
+
+/// <summary>Why a side's battle did or did not count (DESIGN §4.3.2 rule; reasons as in §4.3.3).</summary>
+internal enum BattleVerdict
+{
+    Counted,
+    Raid,        // rule 1: the raid attacker side
+    Errand,      // rule 1: forcing volunteers or supplies, both sides
+    NoWinner,    // rule 2
+    NoFighting,  // rule 3
+    TooSmall,    // rule 4: E0 < MinEnemyStrength
+    TooEasy,     // rule 5: D < DMin and not a hard siege
+    NotInBattle, // display only: the side counted, but the main hero had no mission agent in this MapEvent
+}
+
+/// <summary>
+/// Everything the honour rule needs about one side of one MapEvent, as primitives, so the rule runs offline.
+/// IronfleshVeteranBehavior builds it from the MapEvent at its end (or at its start for the difficulty line).
+/// </summary>
+internal readonly record struct BattleFacts
+{
+    public bool IsRaid { get; init; }
+    public bool IsAttacker { get; init; }
+    /// <summary>Forcing volunteers or forcing supplies.</summary>
+    public bool IsErrand { get; init; }
+    public bool HasWinner { get; init; }
+    public bool IsSiegeAssault { get; init; }
+    /// <summary>AttackerSide.CasualtyStrength + DefenderSide.CasualtyStrength.</summary>
+    public float TotalCasualtyStrength { get; init; }
+    public float OwnCasualtyStrength { get; init; }
+    /// <summary>False when the initial strengths were not captured (the event was loaded mid-battle).</summary>
+    public bool HasInitial { get; init; }
+    /// <summary>F0: the summed strength every party of this side brought when it joined.</summary>
+    public float OwnInitial { get; init; }
+    /// <summary>E0: the same for the enemy side.</summary>
+    public float EnemyInitial { get; init; }
+    /// <summary>The side's saved vanilla StrengthRatio; D falls back to it only when HasInitial is false.</summary>
+    public float FallbackRatio { get; init; }
+    /// <summary>Days since the siege started, or negative when no siege is attached.</summary>
+    public float SiegeDays { get; init; }
+}
+
+/// <summary>Result of <see cref="BattleRule.Evaluate"/>. Weight is the credit (0 when not counted).</summary>
+internal readonly record struct BattleOutcome(BattleVerdict Verdict, float D, bool HardSiege, float Weight)
+{
+    public bool Counted => Verdict == BattleVerdict.Counted;
+}
+
+/// <summary>The honour rule of DESIGN §4.3.2 as a pure function of <see cref="BattleFacts"/>.</summary>
+internal static class BattleRule
+{
+    /// <summary>Battle difficulty: D from F0/E0, or the capped StrengthRatio as the loaded-mid-battle fallback.</summary>
+    public static float D(in BattleFacts f)
+        => f.HasInitial ? AsymHp.Difficulty(f.EnemyInitial, f.OwnInitial) : Math.Min(AsymHp.DCap, f.FallbackRatio);
+
+    /// <summary>
+    /// A hard siege assault (DESIGN §4.3.2 "Sieges"): long (SiegeDays ≥ SiegeLongDays), or gruesome (own casualty
+    /// strength ≥ SiegeGruesomeFrac × own F0, which needs F0).
+    /// </summary>
+    public static bool IsHardSiege(in BattleFacts f)
+    {
+        if (!f.IsSiegeAssault)
+            return false;
+        if (f.SiegeDays >= AsymHp.SiegeLongDays)
+            return true;
+        return f.HasInitial && f.OwnInitial > 0f && f.OwnCasualtyStrength >= AsymHp.SiegeGruesomeFrac * f.OwnInitial;
+    }
+
+    /// <summary>
+    /// Evaluates rules 1-5 in order; a siege assault side that fails only rule 5 still counts when the siege was
+    /// hard. With <paramref name="initialOnly"/> only what the initial strengths already decide is checked (raid,
+    /// errand, too small, too easy): rules 2-3 are skipped, and a siege assault below DMin is reported as Counted
+    /// because it may still turn out hard.
+    /// </summary>
+    public static BattleOutcome Evaluate(in BattleFacts f, bool initialOnly = false)
+    {
+        float d = D(f);
+        if (f.IsRaid && f.IsAttacker)
+            return new BattleOutcome(BattleVerdict.Raid, d, false, 0f);
+        if (f.IsErrand)
+            return new BattleOutcome(BattleVerdict.Errand, d, false, 0f);
+        if (!initialOnly)
+        {
+            if (!f.HasWinner)
+                return new BattleOutcome(BattleVerdict.NoWinner, d, false, 0f);
+            if (f.TotalCasualtyStrength <= AsymHp.MinCasualtyStrength)
+                return new BattleOutcome(BattleVerdict.NoFighting, d, false, 0f);
+        }
+        if (f.HasInitial && f.EnemyInitial < AsymHp.MinEnemyStrength)
+            return new BattleOutcome(BattleVerdict.TooSmall, d, false, 0f);
+        if (d >= AsymHp.DMin)
+            return new BattleOutcome(BattleVerdict.Counted, d, false, AsymHp.CreditWeight(d));
+        if (f.IsSiegeAssault && (initialOnly || IsHardSiege(f)))
+            return new BattleOutcome(BattleVerdict.Counted, d, !initialOnly, AsymHp.CreditWeight(d));
+        return new BattleOutcome(BattleVerdict.TooEasy, d, false, 0f);
+    }
+
+    /// <summary>English reason of a verdict, as listed in DESIGN §4.3.3 (the behaviour localises it).</summary>
+    public static string Reason(BattleVerdict v) => v switch
+    {
+        BattleVerdict.Counted => "counted",
+        BattleVerdict.Raid => "raid",
+        BattleVerdict.Errand => "errand",
+        BattleVerdict.NoWinner => "no winner",
+        BattleVerdict.NoFighting => "no fighting",
+        BattleVerdict.TooSmall => "too small",
+        BattleVerdict.TooEasy => "too easy",
+        BattleVerdict.NotInBattle => "not in the battle",
+        _ => v.ToString(),
+    };
 }

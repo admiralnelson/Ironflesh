@@ -232,7 +232,47 @@ The wounded limit becomes **20% of max**: 8 HP for a 42-HP hero, 22 for a 111-HP
 
 ### 4.3 Veteran growth (TotalXp and honourable battles)
 
-Status: design only. Nothing has been compiled or tested in game.
+Status: VeteranXp built in step 2; VeteranBattles built in step 5 (2026-11-28, see "As built" below). Compiled and
+unit-tested offline; **nothing of step 5 has run in game**.
+
+**As built (PLAN step 5).**
+- `src/Ironflesh/IronfleshVeteranBehavior.cs`: id `Ironflesh_VeteranBehavior`, keys `Ironflesh_Battles_v1` and
+  `Ironflesh_BattleFrac_v1`, sentinel `"__seeded"` in the battles dictionary. It sets `AsymHp.BattleCountProvider`
+  in `RegisterEvents`; `AsymHp.ResetState` clears the provider and `IronfleshVeteranBehavior.Instance`. Registered
+  in `IronfleshSubModule.OnGameStart` after `AsymHpCampaignBehavior`. Every handler is wrapped in try/catch.
+- The rule is the pure `BattleRule.Evaluate(BattleFacts)` in `AsymHp.Math.cs`, returning a `BattleOutcome`
+  (verdict, D, hard siege, weight); the constants, `DifficultyLabel`, `CreditWeight` and the seed helpers
+  (`AgeSeed`, `SeedOccupation`, `StatisticsSeed`, `PlayerLooksVeteran`, `MainHeroSeed`) are there too. Rule order:
+  raid attacker, errand, no winner, no fighting, too small, then D ≥ `DMin` or a hard siege assault. With
+  `initialOnly` (the start-of-battle line) rules 2-3 are skipped and a siege below `DMin` stays open.
+- `AsymHpMissionLogic.OnAgentBuild` calls `IronfleshVeteranBehavior.MarkMainHeroFought(MapEvent.PlayerMapEvent)`
+  when the agent's `Character` is `CharacterObject.PlayerCharacter` (`MapEvent.cs:102`, `CS/CharacterObject.cs:205`).
+- Deviations from the 4.3.7 sketch: battles already running at load (`Campaign.Current.MapEventManager.MapEvents`,
+  `CS/MapEvents/MapEventManager.cs:16`) are marked in `OnGameLoaded`, so a late joiner never builds a partial F0/E0
+  for them; they use the `StrengthRatio` fallback. `SeedAll` also seeds alive heroes in `Hero.DeadOrDisabledHeroes`.
+  `OnSessionLaunchedEvent` re-runs `MarkRunningEvents` and `SeedAll` as a safety net (both normal paths run before
+  `OnSessionStart`, `Campaign.cs:1541-1542,1560-1561`) and then repeats the wounded-cache sweep. Every seed and
+  reset resyncs the hero's rosters (`AsymHpCampaignBehavior.ResyncHero`), because a higher battle count moves the
+  20% wounded limit; the credit of one `MapEvent` collects the rosters of all credited heroes and recounts each once
+  (`ResyncParties`). The late-join line is printed only when its text changes, because an army joins party by party
+  (`PartyBase.cs:272-273`).
+- Join records: per `MapEvent`, one `PartyJoin` per party (side, `GetCustomStrength(side, SimulationContext)`, the
+  heroes wounded at that moment), written in `OnPartyAdded`. F0/E0 are the per-side sums. A party that joins again
+  overwrites its record instead of being counted twice; a party that leaves is not subtracted, because the game
+  raises no event for it (`MapEvent.RemoveInvolvedPartyInternal`, `MapEvent.cs:581-606`; vanilla `StrengthOfSide`
+  has the same property, `:1602`). The wounded sets drive the hero filter (4.3.2). At load, running events keep
+  their join records for the filter but use the `StrengthRatio` fallback for D.
+- Display: `Battle difficulty: 1.3 (Slight disadvantage)` (+ `(not counted: <reason>)`), then
+  `Veteran battle counted: X → Y` or `Battle not counted: <reason> (difficulty 0.2, Greatly favored)`; strings are
+  `TextObject`s with `{=!}`. The last 32 displayed lines and tuning-log lines are kept in
+  `RecentMessages` / `RecentLog` for in-game tests. Whether the game font has the `→` glyph is **(unverified)**.
+- Test surface (read-only, runtime only, never saved; `RecentBuffer<T>` of 32): `MessagesSince(mark)`,
+  `BattlesSince(mark)` with one `BattleRecord` per ended `MapEvent` (facts and outcome per side, `MainFought`,
+  `MainCredited`, each credited hero's count before and after), `TryGetInitial(mapEvent)` for the captured F0,
+  and read-only `Battles` / `Fractions`. The `veteran_*` in-game tests use it (TESTING §5.2).
+- Tuning log: one `Debug.Print` line per finished `MapEvent`:
+  `[Ironflesh] Veteran battle: type=… settlement=… player=… winner=… initial=captured|fallback [siegeDays siegeKills]
+  | Defender F0 E0 D SR cas -> verdict [heroes w] | Attacker …`, plus one seeding line.
 
 Heroes get two extra terms on top of `HeroCore` and the scaled perks (4.2). Regular troops do not get them.
 
@@ -381,11 +421,11 @@ Big armies that crush small lords never earn credit; the outnumbered lord does.
 - **Do not enumerate `Party.MemberRoster`.** Captured heroes have left it (`TakePrisonerAction`, `MapEvent.cs:1553,1589`), and so have uncaptured heroes of the defeated side, who became fugitives (`:1562-1564`).
 - Walk every `MapEventParty` of the side (`MapEventSide.Parties`, `MapEventSide.cs:96`) and take the union of `mep.Troops` (`CS/MapEvents/MapEventParty.cs:105`) and `mep.WoundedInBattle` (`:65-69`):
   ```
-  fought(h) = mep.WoundedInBattle.Contains(h.CharacterObject) || (h in mep.Troops && !h.IsWounded)
+  fought(h) = mep.WoundedInBattle.Contains(h.CharacterObject) || (h in mep.Troops && h ∉ woundedAtJoin(mep.Party))
   ```
   - `Troops` is built from `MemberRoster` only in the constructor and `MakeReadyParty` (`MapEventParty.cs:189-195,244-260`, `MapEventSide.cs:664-669`), so it still lists captured or scattered heroes.
   - `WoundedInBattle` matters because a rebuild skips heroes already wounded in an earlier round (`:244-260`).
-  - `!h.IsWounded` drops heroes wounded before the battle, who never fight (`CanTroopJoinBattle`, `DefaultTroopSupplierProbabilityModel.cs:113-122`).
+  - `woundedAtJoin` drops heroes wounded before the battle, who never fight (`CanTroopJoinBattle`, `DefaultTroopSupplierProbabilityModel.cs:113-122`). It is the set of heroes with `IsWounded` in the party's `MemberRoster` when `OnPartyAddedToMapEventEvent` fires, the same heroes the `MapEventParty` constructor just put in `Troops` as `RosterTroopState.Wounded` (`MapEventParty.cs:251-255`, `FlattenedTroopRoster.cs:106-108`). **Not `h.IsWounded` at the end** (an earlier draft): a hero who fought, was never knocked out and left the mission at low HP keeps that HP (`Mission.EndMissionInternal` → `Agent.OnRemove` → `PartyGroupAgentOrigin.OnAgentRemoved`, `MB/Mission.cs:4064-4066`, `MB/Agent.cs:4610`, `CS/AgentOrigins/PartyGroupAgentOrigin.cs:125-129`) without entering `WoundedInBattle` (only a knockout does, `MapEventParty.cs:277-282`; routing does not, `:284-292`). Not the roster state at the end either: `Update` rebuilds it from `IsWounded` every round (`:244-260`). For a party that joined before the game was loaded (no join record) the end-of-event `RosterTroopState.Wounded` is the fallback.
   - Skip `DeathMark == DiedInBattle`: they die right after the event.
 - **[C] Main hero: only if a mission agent was built for him in this `MapEvent`.** He never fights in autoresolve (`MakeReady(includeHumanPlayers: false)`, `MapEventSide.cs:690-697`; `CanTroopJoinBattle` returns `!IsPlayerCharacter`, `:116-117`) yet he is in `Troops`. `IsPlayerSimulation` is no help: only the `BattleSimulation` constructor writes it, always true (`CS/BattleSimulation.cs:57`), and it is never reset (`MapEvent.cs:218-219`). `AsymHpMissionLogic.OnAgentBuild` records the mark. Any event with the main party is a player event (`MapEvent.cs:102`).
 - **Late joiners count** (they get a `MapEventParty`, `MapEventSide.cs:280-286`). Parties that left are removed from `Parties` (`:288-294`) and do not count.
@@ -414,7 +454,7 @@ Big armies that crush small lords never earn credit; the outnumbered lord does.
 - **[C] Storage: `Dictionary<string,int>` keyed by `Hero.StringId`,** synced in `CampaignBehaviorBase.SyncData`.
   - Already registered (`SS/SaveableBasicTypeDefiner.cs:160`), so no `SaveableTypeDefiner`; a custom definer risks a duplicate `Dictionary.Add` (`SS/Definition/DefinitionContext.cs:94-100,126-132`). `Dictionary<MBGUID,int>` is not registered. `Dictionary<Hero,int>` is registered (`CS/SaveableCampaignTypeDefiner.cs:574`) but keeps dead heroes in the save graph; not used.
   - Values go into `[SaveableField(0)] Dictionary<string, object> _records` (`CS/CampaignBehaviorDataStore.cs:12-13`). A missing key returns false and leaves the field unchanged (`:32-36`); a duplicate key in one `SyncData` throws (`:29`).
-- **Naming.** Class `IronfleshVeteranBehavior`, id `"Ironflesh_VeteranBehavior"`, keys `"Ironflesh_Battles_v1"` and `"Ironflesh_BattleFrac_v1"`. The load fallback matches the **class name** (`GetType().Name`, `CampaignBehaviorDataStore.cs:88-96`), so keep it distinctive.
+- **Naming.** Class `IronfleshVeteranBehavior`, id `"Ironflesh_VeteranBehavior"`, keys `"Ironflesh_Battles_v1"` and `"Ironflesh_BattleFrac_v1"`. The load fallback matches the **class name** (`GetType().Name`, `CampaignBehaviorDataStore.cs:88-96`), so keep it distinctive. The match is a substring test on the record key and renames the record it takes: a behaviour class of another mod whose name is contained in `"Ironflesh_VeteranBehavior"` (for example `VeteranBehavior`) and which has no record of its own would take our counts, and Ironflesh would seed again. No class in vanilla or DADG matches (checked against every `class *Behavior` in the decompiled game and DADG code); a third-party-mod risk only, accepted.
 - **Adding Ironflesh to an existing save.** Order: `InitializeCampaignBehaviors` → `LoadBehaviorData` → `RegisterEvents` (`CS/Campaign.cs:1322-1324`). With no record, `SyncData` is not called and the initializer stays (`CampaignBehaviorDataStore.cs:84-97`). VeteranXp works at once; VeteranBattles is seeded.
 - **Removing Ironflesh.** The record holds only vanilla types, so it deserializes; `LoadBehaviorData` clears the store (`CS/CampaignBehaviors/CampaignBehaviorManager.cs:47-53`) and `OnBeforeSave` writes only present behaviours (`:39-45`).
 - **[C] Seeding NPCs.** `HeroCreated` fires only from `HeroCreator.InitializeHeroFromSettings` (`CS/HeroCreator.cs:323`, MCP `callers`), never for XML lords. So `SeedAll` runs in `OnNewGameCreatedPartialFollowUpEndEvent` (`IMbEvent<CampaignGameStarter>`, `CampaignEvents.cs:865`; after `InitializeMainParty`, `Campaign.cs:1549-1562`) and in `OnGameLoadedEvent` (`IMbEvent<CampaignGameStarter>`, `:869`) when the save has no Ironflesh data, tracked by a sentinel key `"__seeded"` in the same dictionary.
@@ -456,7 +496,7 @@ Big armies that crush small lords never earn credit; the outnumbered lord does.
 
 | Hook | Signature | Use |
 |---|---|---|
-| `CampaignEvents.OnPartyAddedToMapEventEvent` | `IMbEvent<PartyBase>` (`CS/CampaignEvents.cs:1105`) | accumulate F0/E0; late-join print |
+| `CampaignEvents.OnPartyAddedToMapEventEvent` | `IMbEvent<PartyBase>` (`CS/CampaignEvents.cs:1105`) | per-party join record (strength, wounded heroes) for F0/E0 and the hero filter; late-join print |
 | `CampaignEvents.MapEventStarted` | `IMbEvent<MapEvent, PartyBase, PartyBase>` (`:783`) | mark started; difficulty print |
 | `CampaignEvents.MapEventEnded` | `IMbEvent<MapEvent>` (`:781`) | rule, credit, post-battle line, log |
 | `CampaignEvents.HeroKilledEvent` | `IMbEvent<Hero, Hero, KillCharacterAction.KillCharacterActionDetail, bool>` (`:721`) | remove entry |
@@ -607,7 +647,7 @@ public sealed class IronfleshVeteranBehavior : CampaignBehaviorBase
         if (h == null || !done.Add(h)) return;
         if (h.DeathMark == KillCharacterAction.KillCharacterActionDetail.DiedInBattle) return;
         if (h == Hero.MainHero) { if (!mainFought) return; }
-        else if (h.IsWounded && !mep.WoundedInBattle.Contains(h.CharacterObject)) return;   // wounded before battle; verify Contains
+        else if (h.IsWounded && !mep.WoundedInBattle.Contains(h.CharacterObject)) return;   // SUPERSEDED: use woundedAtJoin (4.3.2)
         AddCredit(h, weight);
     }
 
@@ -692,6 +732,7 @@ The model and mission-logic changes are in 5.4.
 11. **DADG `PrivateWarEncounterModel`** replaces `EncounterModel`; its effect on surrender and bribe paths was not checked **(unverified)**.
 12. **Optional soft cap** on the veteran terms (MCM) if 140+ HP lords prove too strong against DADG guns.
 13. **In-game check** that both dictionaries round-trip through a save and that adding and removing Ironflesh behaves as read **(unverified)**.
+14. **Parties that leave a running event** stay in F0/E0 (no removal event; see "As built" in 4.3). The known case is `RemoveNearbyPartiesFromPlayerMapEvent` when the main party leaves an event still in `Wait` (`MapEvent.cs:595-597`). Accepted for v1, like vanilla `StrengthOfSide`.
 
 ### 4.4 Body-shape base HP
 

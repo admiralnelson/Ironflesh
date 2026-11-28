@@ -9,7 +9,8 @@ namespace IronfleshTests.Tests;
 /// <summary>
 /// Hero HP on a fresh campaign (TESTING §5.1): for the main hero and every living lord, Hero.MaxHitPoints
 /// (CS/Hero.cs:375) equals the pure AsymHp formulas fed from the hero's own level, attributes, skills, TotalXp and
-/// the wrapped model's perks. Battle count and body term are 0 until PLAN steps 5 and 6 add their providers. No cap:
+/// the wrapped model's perks and the Veteran battle count (PLAN step 5, read from the behaviour's dictionary). The body
+/// term is 0 until PLAN step 6 adds its provider. No cap:
 /// values above 100 are allowed. Only mismatches, the main hero and the totals are written, to keep the file short.
 /// </summary>
 internal sealed class HeroHpFreshTest : SingleStepTest
@@ -19,7 +20,10 @@ internal sealed class HeroHpFreshTest : SingleStepTest
 
     protected override void Run(RunContext ctx)
     {
-        ctx.True("no_battle_provider_yet", AsymHp.BattleCountProvider == null);
+        // Since PLAN step 5 the Veteran behaviour sets the battle provider; the count is read from its saved
+        // dictionary here, not through the AsymHp.BattleCount adapter.
+        ctx.True("battle_provider_set", AsymHp.BattleCountProvider != null);
+        ctx.True("veteran_behaviour_present", IronfleshVeteranBehavior.Instance != null);
         ctx.True("no_body_provider_yet", AsymHp.BodyTermProvider == null);
 
         var heroes = new List<Hero>();
@@ -81,7 +85,7 @@ internal sealed class HeroHpFreshTest : SingleStepTest
         int best = GameAccess.BestMelee(h);
         int leadership = h.GetSkillValue(DefaultSkills.Leadership);
         const float body = 0f;    // PLAN step 6
-        const int battles = 0;    // PLAN step 5
+        int battles = VeteranAccess.Count(h);   // PLAN step 5: the behaviour's dictionary, 0 when missing
         int totalXp = h.HeroDeveloper?.TotalXp ?? 0;
 
         float core = AsymHp.HeroCore(level, vigor, endurance, best, leadership, body, social, presence);
@@ -104,7 +108,7 @@ internal sealed class HeroHpFreshTest : SingleStepTest
             ["level"] = level, ["vigor"] = vigor, ["endurance"] = endurance, ["best_melee"] = best,
             ["leadership"] = leadership, ["social"] = social, ["presence"] = presence, ["total_xp"] = totalXp,
             ["core"] = core, ["base_perks"] = basePerks, ["mighty_blow"] = mightyBlow, ["perk_share"] = perkShare,
-            ["vet_xp"] = vetXp, ["vet_battles"] = vetBattles, ["sum"] = sum,
+            ["vet_xp"] = vetXp, ["battles"] = battles, ["vet_battles"] = vetBattles, ["sum"] = sum,
         };
         return (expected, inputs);
     }

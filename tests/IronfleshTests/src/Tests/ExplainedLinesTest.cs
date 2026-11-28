@@ -8,7 +8,8 @@ namespace IronfleshTests.Tests;
 /// Explanation lines (TESTING §5.1). TextObject.ToString swallows errors and returns "Error at id: ..."
 /// (TextObject.cs:180-188), so the exact strings are asserted. ExplainedNumber.GetLines lists the base line first,
 /// then the Add lines (ExplainedNumber.cs:37-57, 161-167). The Veteran lines appear only when their term is nonzero:
-/// "Veteran (experience)" for TotalXp > 0, "Veteran (battles)" never before PLAN step 5.
+/// "Veteran (experience)" for TotalXp > 0, "Veteran (battles)" for VeteranBattles(BattleCount) > 0 (since PLAN step 5:
+/// lords from their age seed, the main hero not right after character creation, where his count is 0).
 /// </summary>
 internal sealed class ExplainedLinesTest : SingleStepTest
 {

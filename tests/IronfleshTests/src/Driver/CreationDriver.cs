@@ -136,17 +136,22 @@ internal static class CreationDriver
     }
 
     /// <summary>
-    /// Ready check (TESTING §3.5): MapState active, Campaign.GameStarted (Campaign.cs:128) and
-    /// MBGameManager.IsLoaded. Captures the main hero's HP on the first ready frame for new_hero_hp.
+    /// Ready check (TESTING §3.5): MapState active, Campaign.GameStarted (Campaign.cs:128),
+    /// MBGameManager.IsLoaded and a main hero. Also used after loading a save.
+    /// </summary>
+    public static bool IsCampaignReady()
+        => GameStateManager.Current?.ActiveState is MapState
+           && Campaign.Current is { GameStarted: true }
+           && MBGameManager.Current is { IsLoaded: true }
+           && Hero.MainHero != null;
+
+    /// <summary>
+    /// Waits for <see cref="IsCampaignReady"/> and captures the main hero's HP on the first ready frame for new_hero_hp.
     /// </summary>
     private static Step WaitReady(RunContext ctx)
         => new("wait_campaign_ready", () =>
         {
-            bool ready = GameStateManager.Current?.ActiveState is MapState
-                         && Campaign.Current is { GameStarted: true }
-                         && MBGameManager.Current is { IsLoaded: true }
-                         && Hero.MainHero != null;
-            if (!ready)
+            if (!IsCampaignReady())
                 return StepResult.Continue;
 
             ctx.MainHeroHpAtReady = Hero.MainHero!.HitPoints;

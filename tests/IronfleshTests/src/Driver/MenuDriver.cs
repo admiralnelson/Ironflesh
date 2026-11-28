@@ -77,6 +77,36 @@ internal static class MenuDriver
     }
 
     /// <summary>
+    /// Loads a named save from the main menu (TESTING §3.5 "Load a named save"): MBSaveLoad.LoadSaveGameData
+    /// (Core/MBSaveLoad.cs:107-118, null on failure), MBSaveLoad.OnStartGame (:232-235) and
+    /// MBGameManager.StartNewGame(new SandBoxGameManager(LoadResult)) (SandBoxGameManager.cs:45-49). When loading
+    /// finishes, SandBoxGameManager.OnLoadFinished pushes MapState, raises OnGameLoadFinished and sets IsLoaded
+    /// (:132-158). SandBoxSaveHelper.TryLoadSave is avoided: it can open modal dialogs (SandBoxSaveHelper.cs:45-135).
+    /// </summary>
+    public static IEnumerable<Step> LoadSavedGame(RunContext ctx, string saveName)
+    {
+        yield return new Step("require_menu", () =>
+            ctx.AtMenu && Game.Current == null ? StepResult.Done : StepResult.Continue, EndGameTimeoutSeconds);
+        yield return Step.Once("load_save", () =>
+        {
+            TaleWorlds.SaveSystem.Load.LoadResult? result = MBSaveLoad.LoadSaveGameData(saveName)
+                ?? throw new InvalidOperationException($"MBSaveLoad.LoadSaveGameData(\"{saveName}\") returned null");
+            MBSaveLoad.OnStartGame(result);
+            ctx.AtMenu = false;
+            MBGameManager.StartNewGame(new SandBoxGameManager(result));
+            ctx.Stage("load_requested", ("save", saveName));
+        });
+        yield return new Step("wait_loaded", () =>
+        {
+            if (!CreationDriver.IsCampaignReady())
+                return StepResult.Continue;
+            ctx.Stage("save_loaded", ("save", saveName), ("main_hero", TaleWorlds.CampaignSystem.Hero.MainHero.StringId));
+            return StepResult.Done;
+        }, CreationDriver.LoadTimeoutSeconds);
+        yield return Settle();
+    }
+
+    /// <summary>
     /// MBGameManager.EndGame (MBGameManager.cs:166-190) is async void: it waits for IsLoaded, then ends the mission
     /// or cleans the states. OnInitialState fires again when the menu is root (Module.cs:452-462), which sets
     /// AtMenu.

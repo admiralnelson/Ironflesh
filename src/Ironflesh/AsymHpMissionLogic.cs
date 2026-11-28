@@ -1,4 +1,5 @@
 using TaleWorlds.CampaignSystem;
+using TaleWorlds.CampaignSystem.MapEvents;
 using TaleWorlds.Core;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
@@ -81,10 +82,12 @@ public sealed class AsymHpMissionLogic : MissionLogic
 
     private static void OnCampaignAgentBuild(Agent agent)
     {
-        // STEP 5 HOOK (DESIGN §4.3.2, PLAN step 5), not implemented yet: mark that the main hero got an agent in
-        // the current MapEvent, here, before the IsHero return below. Sketch:
-        //   if (agent.Character == Hero.MainHero?.CharacterObject)
-        //       IronfleshVeteranBehavior.MarkMainHeroFought(MobileParty.MainParty?.MapEvent);
+        // Veteran battles (DESIGN §4.3.2 "Main hero", PLAN step 5): the main hero earns a battle only if an agent was
+        // built for him in this MapEvent; autoresolve lists him in the troops without him fighting. The current
+        // battle is MapEvent.PlayerMapEvent = MobileParty.MainParty?.MapEvent (MapEvent.cs:102); null in town,
+        // arena and other non-battle missions, which MarkMainHeroFought ignores. Must run before the IsHero return.
+        if (agent.IsHero && agent.Character == CharacterObject.PlayerCharacter)
+            IronfleshVeteranBehavior.MarkMainHeroFought(MapEvent.PlayerMapEvent);
 
         // Heroes are already consistent: their agent max HP is Character.MaxHitPoints() (Sandbox
         // GetEffectiveMaxHealth, SandboxAgentStatCalculateModel.cs:600-675; heroes skip the write at :81-82), i.e. our

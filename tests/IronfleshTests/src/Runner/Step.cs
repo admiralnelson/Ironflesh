@@ -76,6 +76,17 @@ internal interface ITest
     IEnumerable<Step> CreateSteps(RunContext ctx);
 }
 
+/// <summary>
+/// A test with its own cleanup (TESTING §3.4 "Cleanup"): the runner adds a unit after the test that always runs,
+/// after a pass, a failure, a skipped test or a global timeout, like the group teardown. Its steps must cope with
+/// any state the test may have left (nothing done yet, half done, a different game loaded). A failing cleanup step
+/// counts as a harness error.
+/// </summary>
+internal interface ITestCleanup
+{
+    IEnumerable<Step> CreateCleanupSteps(RunContext ctx);
+}
+
 /// <summary>Base for tests that are one synchronous check.</summary>
 internal abstract class SingleStepTest : ITest
 {

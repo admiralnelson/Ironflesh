@@ -25,6 +25,8 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         new HarnessLoadedTest(),
         new ModelIsWrapperTest(),
         new NewHeroHpTest(),
+        // Before anything can credit a battle: counts must still equal the seeds.
+        new VeteranSeedingTest(),
         new TroopHpFreshTest(),
         new HeroHpFreshTest(),
         new ExplainedLinesTest(),
@@ -35,9 +37,16 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         // These two change hero state (forced health, skills), so they run after the read-only campaign checks.
         new HpClampTest(),
         new WoundedCacheResyncTest(),
-        // Last in the campaign group: it opens a real battle mission and changes the main party (recruits, perks), and
-        // a failure mid-mission leaves only the campaign teardown, whose EndGame also ends a running mission.
+        // Kills one lord (not a clan leader); no later test depends on him.
+        new VeteranDeathCleanupTest(),
+        // The battle tests open real missions or run campaign time and change the main party (recruits, perks). A
+        // failure mid-mission leaves the campaign teardown, whose EndGame also ends a running mission.
         new CampaignBattleHpTest(),
+        new VeteranPlayerBattleTest(),
+        new VeteranAiBattleTest(),
+        // Last in the campaign group: it ends the game and loads its own save, so a later test would run in the
+        // loaded game. Its cleanup always deletes the save.
+        new VeteranSaveRoundtripTest(),
         // CustomBattle group: runs after the campaign has ended (TestRunner plan order).
         new CustomBattleHpTest(),
     };

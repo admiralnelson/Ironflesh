@@ -30,13 +30,15 @@ internal static partial class AsymHp
     }
 
     /// <summary>
-    /// Resets every piece of static per-game state: the providers and the wounded-limit flag, which only the
-    /// campaign behaviour may turn on once its roster resync works (AsymHpCampaignBehavior).
+    /// Resets every piece of static per-game state: the providers, the Veteran behaviour instance and the
+    /// wounded-limit flag, which only the campaign behaviour may turn on once its roster resync works
+    /// (AsymHpCampaignBehavior).
     /// </summary>
     internal static void ResetState()
     {
         ResetProviders();
         ScaledWoundedLimit = false;
+        IronfleshVeteranBehavior.ClearInstance();   // its mission mark must never reach another campaign
     }
 
     public static int BestMelee(BasicCharacterObject c)
