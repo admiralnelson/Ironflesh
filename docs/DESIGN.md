@@ -185,7 +185,7 @@ Representative DADG troops (level and skills from `ModuleData/characters/dadg_sp
 | villager_vlandia (template skills, estimated about 20) | 1 | ~20 | **≈39** (unverified) | 100 |
 | looter | 6 | 40 | **45** | 100 |
 | dadg_lowland_shire_levy | 6 | 45 | **45** | 100 |
-| dadg_swiss_mercenary | 6 | 55 | **47** | 100 |
+| dadg_swiss_mercenary | 6 | 55 | **46** | 100 |
 | vlandian_levy_crossbowman | 11 | 40 | **48** | 100 |
 | dadg_hiberno_maghery_levy | 6 | 65 | **48** | 100 |
 | vlandian_recruit "English Shire Levy" | 6 | 100 | **52** | 100 |
@@ -213,7 +213,7 @@ HeroHP   = HeroCore + 0.5 × (vanilla perk total, without MightyBlow) + VeteranX
 - **No cap.** The earlier `HeroCap = 130` is removed (decision 2026-11-28). The veteran terms are log-shaped instead: VeteranXp stops at +24.73 because TotalXp saturates (1.8), and VeteranBattles grows without a ceiling but slowly. Examples are in 4.3.1.
 - `Body` is ±11 at the extremes and 0 for an average body (4.4).
 
-The "vanilla perk total" is `BaseModel.MaxHitpoints(c).ResultNumber - BaseNumber`. Athletics is kept out of HP, so the Athletics MightyBlow epic term (+1 per Athletics point above 250) is subtracted from that total. The other HP perks stay, WellBuilt (an Athletics perk, flat +5) included, because they are perk choices rather than skill scaling. Removing WellBuilt as well is an open choice. All attribute and skill values in the table below are illustrative **(unverified)** as actual game values.
+The "vanilla perk total" is `BaseModel.MaxHitpoints(c).ResultNumber - 100` (`AsymHp.VanillaBaseHp`). It cannot be `ResultNumber - BaseNumber`: `ExplainedNumber.Add` raises `BaseNumber` itself (`CS/ExplainedNumber.cs:202`), so that difference is always 0 for the flat vanilla perks (code review 2026-11-28). The total is clamped at 0 after the MightyBlow share is removed. Athletics is kept out of HP, so the Athletics MightyBlow epic term (+1 per Athletics point above 250) is subtracted from that total. The other HP perks stay, WellBuilt (an Athletics perk, flat +5) included, because they are perk choices rather than skill scaling. Removing WellBuilt as well is an open choice. All attribute and skill values in the table below are illustrative **(unverified)** as actual game values.
 
 Base HP before the veteran terms, with an average body (`Body = 0`). Veteran totals for the same heroes are in 4.3.1.
 
@@ -222,7 +222,7 @@ Base HP before the veteran terms, with an average body (`Body = 0`). Veteran tot
 | New player (typical creation spread) | 3 | 3 | 40 | 10 | 0 | 49 | **49** |
 | Mid player, about L20 | 6 | 5 | 150 | 80 | +15 | 67 | **75** |
 | Typical DADG lord, L24 | 5 | 4 | 180 | 100 | 0 | 65, troop floor 73 | **73** |
-| Maxed pure fighter, all 7 personal HP perks | 10 | 10 | 300 | 0 | +32 | 91 | **107** |
+| Maxed pure fighter, all 7 personal HP perks, L29 or lower (at L30+ the troop floor 91.5 takes over) | 10 | 10 | 300 | 0 | +32 | 91 | **107** |
 | Maxed player, all perks | 10 | 10 | 300 | 300 | +32 | 95 | **111** |
 | Maxed, all perks, Presence on (Social 10) | 10 | 10 | 300 | 300 | +32 | 105 | **121** |
 
@@ -273,7 +273,7 @@ VeteranBattles = k2 × log2(1 + Battles / B0)          B0 = 12.5,  k2 = 2.15
 |---|---|---|---|---|---|---|
 | New player, L1 | 49 | ~0 | 0 | 0.0 | 0.0 | **49** |
 | DADG lord L24 at campaign start, age 38 | 73 | 1,842,002 | 60 (seed) | 9.7 | 5.45 | **≈88** |
-| Lord L25, age 38 | 74 (troop floor at L25 = 73.5) | 2,234,392 | 60 (seed) | 10.1 | 5.45 | **≈90** |
+| Lord L25, age 38 | 73.5 (troop floor at L25) | 2,234,392 | 60 (seed) | 10.1 | 5.45 | **≈89** |
 | Maxed player L30, 300 battles | 111 | 5,758,047 | 300 | 12.1 | 10.0 | **≈133** |
 | Veteran L40, 1000 battles (maxed attributes and perks) | 111 | 36,510,511 | 1000 | 16.0 | 13.6 | **≈141** |
 | Theoretical: L62, 3000 battles, Presence on | 121 | int.MaxValue | 3000 | 24.7 | 17.0 | **≈163** (≈174 with a maximal body) |
@@ -922,7 +922,7 @@ static class BodyLockPatch                                       // layer C
 | # | Location | Assumption | Fix |
 |---|---|---|---|
 | 1 | `DefaultCharacterStatsModel.cs:28` | base 100 for all | the new model (4.1-4.4) **[C]** |
-| 2 | `DefaultCharacterStatsModel.cs:13-16`, used at `Hero.cs:246,317,392,400` and `PartyHealCampaignBehavior.cs:220-221` | wounded at a flat 20 | `WoundedHitPointLimit = max(1, round(0.2×max))`. This also fixes the prisoner heal cap and the point where autoresolve heroes go down **[C]** |
+| 2 | `DefaultCharacterStatsModel.cs:13-16`, used at `Hero.cs:246,317,392,400` and `PartyHealCampaignBehavior.cs:220-221` | wounded at a flat 20 | `WoundedHitPointLimit = max(1, round(0.2×max))`. This also fixes the prisoner heal cap and the point where autoresolve heroes go down **[C]**. **Blocked (review 2026-11-28):** `TroopRoster` caches `_totalWoundedHeroes` (`CS/Roster/TroopRoster.cs:29`) and updates it only when an HP write crosses the limit (`:632-636`, `Hero.cs:392-399`); a scaled limit also moves when max HP changes (skills, XP, battles, body), so the cache drifts until the next load (`:138-141`). Shipped behind `AsymHp.ScaledWoundedLimit = false` (vanilla 20) until a resync exists, e.g. a daily recount through the private `InitializeCachedData` (`:146`) or Harmony postfixes on max-HP changes |
 | 3 | `DefaultPerks.cs` flat +2/+5/+10, model lines 29-39 | perks sized for 100 | heroes: ×0.5 inside the model; troops: party bonus × base/100 in `OnAgentBuild` |
 | 4 | `CharacterCreationContent.cs:141` | `MainHero.HitPoints = 100` | at `OnCharacterCreationIsOverEvent` `i == 9`, after the body snapshot and after the veteran reset (`i == 0`), set `HitPoints = MaxHitPoints` (`IronfleshBodyBehavior`, 4.4.3) |
 | 5 | `Hero.cs:381-391` clamps only on write; `_health` is saved | old saves show HP above max | on session launch and daily, set `h.HitPoints = Min(h.HitPoints, h.MaxHitPoints)` for all living heroes. Also needed after attribute or perk changes. The veteran terms only raise max and the body term is a fixed snapshot, so they add no new clamp cases; a hero first snapshotted with a small body can drop by up to 11 one hour after creation, which the daily clamp covers |
@@ -1028,7 +1028,7 @@ public sealed class AsymHpCharacterStatsModel : CharacterStatsModel
     public override ExplainedNumber MaxHitpoints(CharacterObject c, bool includeDescriptions = false)
     {
         ExplainedNumber vanilla = BaseModel.MaxHitpoints(c, false);   // keeps perks from any earlier model
-        float perks = vanilla.ResultNumber - vanilla.BaseNumber;       // 0 for regular troops
+        float perks = vanilla.ResultNumber - AsymHp.VanillaBaseHp;  // not - BaseNumber: Add raises BaseNumber (4.2); 0 for troops
         bool hero = c.IsHero && c.HeroObject != null;
         if (hero) perks -= AsymHp.MightyBlowShare(c);
         var r = new ExplainedNumber(hero ? AsymHp.HeroCore(c.HeroObject) : AsymHp.TroopCore(c),

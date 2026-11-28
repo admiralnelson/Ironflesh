@@ -21,7 +21,9 @@ Section numbers refer to `DESIGN.md`.
 
 ## Step 2: core HP model (DESIGN §4, §5.1-1)
 
-- [ ] `AsymHp`: every formula constant in one place (DESIGN §4.3.7, §4.4.5):
+- [x] `AsymHp`: every formula constant in one place (DESIGN §4.3.7, §4.4.5):
+      (HP, Veteran and body constants are in; honour-rule and seeding constants come with step 5,
+      `NormaliseHeightByGender` with step 6. Also `VanillaBaseHp` and `ScaledWoundedLimit`, see below.)
       - HP: `TroopBase`, `TroopPerLevel`, `TroopMeleeDiv`, `TroopMin`, `TroopMax`, `HeroBase`, `HeroVigorMul`,
         `HeroSkillDiv`, `MeleeShare`, `LeadershipShare`, `HeroPerkScale`, `WoundedFrac`, `PresenceEnabled`
         (functions in the same class: `TroopCore`, `HeroCore`, `MightyBlowShare`);
@@ -30,13 +32,16 @@ Section numbers refer to `DESIGN.md`.
         `SiegeLongDays`, `SiegeGruesomeFrac`, `GreatOddsWeight` = 1.0 (off), label cut-offs;
       - seeding: `SeedPerYear`, `SeedAgeStart`, `SeedMaxBattles`, `SeedOccLord`, `SeedOccWanderer`, `SeedDiscount`;
       - body: `BodyHeightPts`, `BodyBuildPts`, `BodyWeightPts` = 0, `NormaliseHeightByGender` = false.
-- [ ] `AsymHpCharacterStatsModel : CharacterStatsModel`, which wraps `BaseModel`:
+- [x] `AsymHpCharacterStatsModel : CharacterStatsModel`, which wraps `BaseModel`:
       - `MaxHitpoints`: HeroCore (with Body) + 0.5 × perks + VeteranXp + VeteranBattles, **no cap**;
-      - `WoundedHitPointLimit` = `WoundedFrac` (20%) of max;
+      - `WoundedHitPointLimit` = `WoundedFrac` (20%) of max — **behind `ScaledWoundedLimit = false`** (vanilla 20)
+        until the party wounded-hero cache is resynced (DESIGN §5.2 row 2); see step 4;
       - forward `MaxCharacterTier` and `GetTier`.
-- [ ] Register through `AddModel` in `OnGameStart` (campaign only).
-- [ ] Check every API name marked `// verify` in the sketches: DefaultCharacterAttributes names,
+- [x] Register through `AddModel` in `OnGameStart` (campaign only).
+- [x] Check every API name marked `// verify` in the sketches: DefaultCharacterAttributes names,
       `PerkObject.SecondaryBonus`, the `ExplainedNumber` constructor, `HeroDeveloper.TotalXp` visibility.
+      (checked via MCP and the compiler; MightyBlow uses the vanilla `PerkHelper` call on a probe instead of
+      `SecondaryBonus`).
 
 ## Step 3: mission logic (DESIGN §5.1-2)
 
@@ -52,6 +57,9 @@ Section numbers refer to `DESIGN.md`.
 - [ ] Full HP after character creation: done by the body behaviour at `i == 9` (Step 6).
 - [ ] Optional: top up all heroes once on a new campaign, after the body sweep (DESIGN §6.10).
 - [ ] Clear every static `Instance` in `OnGameEnd`.
+- [ ] Resync the party wounded-hero cache (`TroopRoster._totalWoundedHeroes`) so `AsymHp.ScaledWoundedLimit` can
+      be turned on: e.g. daily and after `MapEventEnded`, call the private `TroopRoster.InitializeCachedData`
+      (`TroopRoster.cs:146`) via reflection for every party member/prison roster (DESIGN §5.2 row 2).
 
 ## Step 5: Veteran behaviour (DESIGN §4.3)
 

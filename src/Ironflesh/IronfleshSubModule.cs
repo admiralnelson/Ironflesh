@@ -1,3 +1,5 @@
+using TaleWorlds.CampaignSystem;
+using TaleWorlds.CampaignSystem.ComponentInterfaces;
 using TaleWorlds.Core;
 using TaleWorlds.MountAndBlade;
 
@@ -13,13 +15,25 @@ public sealed class IronfleshSubModule : MBSubModuleBase
     protected override void OnGameStart(Game game, IGameStarter gameStarterObject)
     {
         base.OnGameStart(game, gameStarterObject);
-        // Step 2: AddModel<CharacterStatsModel>(new IronfleshCharacterStatsModel()) for campaigns.
-        // Step 4: AddBehavior(new IronfleshCampaignBehavior()).
+        AsymHp.ResetProviders();   // never let a previous campaign's behaviours answer for this one
+        if (game.GameType is Campaign && gameStarterObject is CampaignGameStarter starter)
+        {
+            starter.AddModel<CharacterStatsModel>(new AsymHpCharacterStatsModel());
+            // Step 4: AddBehavior(new AsymHpCampaignBehavior()).
+            // Step 5: AddBehavior(new IronfleshVeteranBehavior()) — sets AsymHp.BattleCountProvider.
+            // Step 6: AddBehavior(new IronfleshBodyBehavior()) — sets AsymHp.BodyTermProvider.
+        }
+    }
+
+    public override void OnGameEnd(Game game)
+    {
+        base.OnGameEnd(game);
+        AsymHp.ResetProviders();
     }
 
     public override void OnMissionBehaviorInitialize(Mission mission)
     {
         base.OnMissionBehaviorInitialize(mission);
-        // Step 3: mission.AddMissionBehavior(new IronfleshMissionLogic()).
+        // Step 3: mission.AddMissionBehavior(new AsymHpMissionLogic()).
     }
 }

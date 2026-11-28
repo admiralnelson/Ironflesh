@@ -19,6 +19,10 @@
     <GameDir Condition="'$(GameDir)' == '' and '$(BANNERLORD_DIR)' != ''">$(BANNERLORD_DIR)</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Mount &amp; Blade II Bannerlord</GameDir>
     <BannerlordBin>$(GameDir)\bin\Win64_Shipping_Client</BannerlordBin>
+
+    <!-- Bannerlord.Harmony (Steam Workshop 2859188632, v2.4.2), needed for the body-edit lock (DESIGN §4.4.4).
+         Override with -p:HarmonyDir=... ; never copied into our module (Private=false). -->
+    <HarmonyDir Condition="'$(HarmonyDir)' == ''">D:\steam\steamapps\workshop\content\261550\2859188632\bin\Gaming.Desktop.x64_Shipping_Client</HarmonyDir>
   </PropertyGroup>
 
   <!-- Game assemblies: compile against them, never copy them (Private=false). -->
@@ -30,6 +34,7 @@
     <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordBin)\TaleWorlds.MountAndBlade.dll" Private="false" />
     <Reference Include="TaleWorlds.ObjectSystem" HintPath="$(BannerlordBin)\TaleWorlds.ObjectSystem.dll" Private="false" />
     <Reference Include="SandBox" HintPath="$(GameDir)\Modules\SandBox\bin\Win64_Shipping_Client\SandBox.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(HarmonyDir)\0Harmony.dll" Private="false" />
   </ItemGroup>
 
 </Project>
