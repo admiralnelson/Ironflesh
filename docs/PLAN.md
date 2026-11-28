@@ -62,8 +62,12 @@ Section numbers refer to `DESIGN.md`.
       Tune the settle waits and timeouts from the logs.
 - [x] Custom-battle setup (`TestSetup.CustomBattle`, `MenuDriver.StartCustomBattleGame`, `AgentProbe`): runs after
       the campaign group in the same launch. Built, **never run in game**.
-- [ ] `CampaignDriver` (time skip, battles, save and reload) and `smoke_dadg`. The
-      `smoke_dadg` test is blocked by UIExtenderEx v3.0.3.
+- [x] Player campaign battle without `CampaignDriver`: `campaign_battle_hp` spawns a looter party next to the main
+      party and opens the battle the way the encounter menu's Attack does (TESTING §3.6 as built). Built, **not run
+      in game**.
+- [ ] `CampaignDriver` (time skip, AI battles, save and reload) and `smoke_dadg`. The
+      `smoke_dadg` test is blocked by UIExtenderEx v3.0.3. A full old-save fixture test is not planned (user
+      decision 2026-11-28); `hp_clamp` simulates it.
 
 ## Step 3: mission logic (DESIGN §5.1-2)
 
@@ -84,8 +88,10 @@ Built 2026-11-28 in `src/Ironflesh/AsymHpMissionLogic.cs`; checked against code,
 - [x] Unit tests: `PartyPerkTests` (45 + 28 -> 57.6, rounded 58; 100 unchanged; no bonus unchanged; bounds).
 - [x] In-game tests written, not run: `custom_battle_hp` (every human agent at `round(TroopCore)`, mounts
       unchanged) and `party_perk_scaling` (`AsymHpMissionLogic.ScaledTroopHealthLimit` equals the pure formula).
-- [ ] In game: a campaign-battle test with real agents (TESTING §5.2) needs
-      `CampaignDriver` (Step 2b).
+- [x] In-game test written, not run: `campaign_battle_hp` (main party with 10 recruits and the Hardy Frontline and
+      Well Built party-leader perks attacks 12 spawned looters; per agent, before and after Ironflesh: troop base =
+      `MaxHitPoints()`, Sandbox limit = base + flat bonus, Ironflesh limit = Health =
+      `round(ScalePartyPerkBonus)`; looters unchanged; main hero at `MaxHitPoints` / `HitPoints`).
 
 ## Step 4: campaign behaviour (DESIGN §5.2 rows 2, 4, 5)
 

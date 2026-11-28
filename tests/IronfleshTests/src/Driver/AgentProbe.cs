@@ -10,7 +10,12 @@ internal sealed class ProbedAgent
     public BasicCharacterObject? Character;
     public bool IsHuman;
     public bool IsMount;
+    public bool IsHero;
+    /// <summary>agent.HasMount when it was built: the condition Sandbox uses for the foot-only perks.</summary>
+    public bool HasMount;
     public BattleSideEnum Side;
+    /// <summary>agent.Origin.BattleCombatant: the PartyBase in a campaign battle, a CustomBattleCombatant otherwise.</summary>
+    public IBattleCombatant? Combatant;
 
     /// <summary>Values in the probe's own OnAgentBuild, i.e. before any behaviour added later (AsymHpMissionLogic).</summary>
     public float BuildBaseHealthLimit, BuildHealthLimit, BuildHealth;
@@ -48,6 +53,9 @@ internal sealed class AgentProbe : MissionLogic
             Character = agent.Character,
             IsHuman = agent.IsHuman,
             IsMount = agent.IsMount,
+            IsHero = agent.IsHero,
+            HasMount = agent.HasMount,
+            Combatant = agent.Origin?.BattleCombatant,
             Side = agent.Team?.Side ?? BattleSideEnum.None,
             BuildBaseHealthLimit = agent.BaseHealthLimit,
             BuildHealthLimit = agent.HealthLimit,

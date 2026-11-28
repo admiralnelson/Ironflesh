@@ -9,8 +9,8 @@ namespace IronfleshTests.Tests;
 /// Party-perk scaling (PLAN step 3, DESIGN §5.2 row 3), checked in the game process: the HealthLimit that
 /// AsymHpMissionLogic writes for a campaign troop agent (ScaledTroopHealthLimit) equals the pure
 /// round(AsymHp.ScalePartyPerkBonus(base, limit)), on representative values and on real troop bases. This does not
-/// open a battle: a campaign-battle test that reads real agents (troop HealthLimit and Health, hero agents at
-/// MaxHitPoints()) needs CampaignDriver (TESTING §3.6) and is future work (TESTING §5.2).
+/// open a battle: campaign_battle_hp reads real agents (troop HealthLimit and Health, hero agents at
+/// MaxHitPoints()) in a looter battle.
 /// </summary>
 internal sealed class PartyPerkScalingTest : SingleStepTest
 {
@@ -54,6 +54,6 @@ internal sealed class PartyPerkScalingTest : SingleStepTest
             }
         }
         ctx.Equal("scaling_mismatches", 0, mismatches, ("checked", checkedCount));
-        ctx.Info("campaign_battle", "not run", ("note", "real campaign-battle agent test needs CampaignDriver (future work)"));
+        ctx.Info("campaign_battle", "see campaign_battle_hp", ("note", "real campaign-battle agents are checked there"));
     }
 }

@@ -65,9 +65,7 @@ internal sealed class CustomBattleHpTest : ITest
             expectedHumans = StartBattle(ctx);
         });
 
-        yield return new Step("wait_mission", () =>
-            Mission.Current != null && ctx.Probe != null && ctx.Probe.Humans > 0 ? StepResult.Done : StepResult.Continue,
-            MissionLoadTimeoutSeconds);
+        yield return MissionWait.ForMission(ctx, "wait_mission", MissionLoadTimeoutSeconds);
 
         int lastCount = -1;
         double lastChange = 0;

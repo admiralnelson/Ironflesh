@@ -35,6 +35,9 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         // These two change hero state (forced health, skills), so they run after the read-only campaign checks.
         new HpClampTest(),
         new WoundedCacheResyncTest(),
+        // Last in the campaign group: it opens a real battle mission and changes the main party (recruits, perks), and
+        // a failure mid-mission leaves only the campaign teardown, whose EndGame also ends a running mission.
+        new CampaignBattleHpTest(),
         // CustomBattle group: runs after the campaign has ended (TestRunner plan order).
         new CustomBattleHpTest(),
     };
