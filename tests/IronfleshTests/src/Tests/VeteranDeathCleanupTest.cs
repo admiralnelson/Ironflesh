@@ -40,6 +40,9 @@ internal sealed class VeteranDeathCleanupTest : SingleStepTest
         ctx.Info("victim", id, ("count", count), ("clan", h0.Clan?.StringId), ("leads_party", h0.PartyBelongedTo?.LeaderHero == h0),
             ("age", h0.Age), ("fraction_entry", v.Fractions.ContainsKey(id)));
 
+        IronfleshBodyBehavior body = BodyAccess.Require();
+        ctx.True("body_entry_before", body.Heights.ContainsKey(id), ("hero", id));
+
         KillCharacterAction.ApplyByMurder(h0, null, showNotification: false);
 
         ctx.True("victim_dead", !h0.IsAlive, ("death_mark", h0.DeathMark.ToString()));
@@ -47,5 +50,8 @@ internal sealed class VeteranDeathCleanupTest : SingleStepTest
         ctx.True("fraction_entry_removed", !v.Fractions.ContainsKey(id), ("hero", id));
         ctx.Equal("provider_returns_zero", 0, AsymHp.BattleCount(h0), ("hero", id));
         ctx.Equal("one_entry_less", entries - 1, v.Battles.Count, ("before", entries));
+        // PLAN step 6: the body snapshot is removed on the same event.
+        ctx.True("body_entries_removed", !body.Heights.ContainsKey(id) && !body.Builds.ContainsKey(id)
+                                          && !body.Weights.ContainsKey(id), ("hero", id));
     }
 }

@@ -30,15 +30,17 @@ internal static partial class AsymHp
     }
 
     /// <summary>
-    /// Resets every piece of static per-game state: the providers, the Veteran behaviour instance and the
-    /// wounded-limit flag, which only the campaign behaviour may turn on once its roster resync works
-    /// (AsymHpCampaignBehavior).
+    /// Resets every piece of static per-game state: the providers, the Veteran and body behaviour instances, the
+    /// native-height failure flag and the wounded-limit flag, which only the campaign behaviour may turn on once its
+    /// roster resync works (AsymHpCampaignBehavior). The body config (AsymHp.Body) is per process and is kept.
     /// </summary>
     internal static void ResetState()
     {
         ResetProviders();
         ScaledWoundedLimit = false;
         IronfleshVeteranBehavior.ClearInstance();   // its mission mark must never reach another campaign
+        IronfleshBodyBehavior.ClearInstance();      // its creation flag gates the body lock (BodyLockPatch)
+        BodyReader.NativeFailed = false;
     }
 
     public static int BestMelee(BasicCharacterObject c)

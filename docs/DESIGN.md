@@ -736,7 +736,7 @@ The model and mission-logic changes are in 5.4.
 
 ### 4.4 Body-shape base HP
 
-Status: design only, built from four verified research reports (body data, edit points, NPC distribution, creation flow). Nothing has been compiled or tested in game.
+Status: designed from four verified research reports (body data, edit points, NPC distribution, creation flow). Built as PLAN steps 6-7 on 2026-11-28, see "As built" (4.4.8) and the config file (4.4.7). It compiles and passes the offline tests, but has **not been tested in game**.
 
 #### 4.4.1 Feasibility
 
@@ -773,7 +773,7 @@ BodyHeightPts = 12, BodyBuildPts = 10, BodyWeightPts = 0 (off)      // ±6 heigh
 
 #### 4.4.3 Snapshot
 
-- **[C] Storage: two `Dictionary<string,float>` keyed by `Hero.StringId`** (`height01`, `build01`), registered container (`SS/SaveableBasicTypeDefiner.cs:165`). No `StaticBodyProperties` or tuple container is registered, so store derived floats. Storing inputs rather than `Body` keeps the constants tunable. The main hero's id is `"main_hero"` (`CS/Campaign.cs:1227`).
+- **[C] Storage: `Dictionary<string,float>` keyed by `Hero.StringId`** (`height01`, `build01`; as built also `weight01`, so the optional weight points of 4.4.7 never need a new snapshot), registered container (`SS/SaveableBasicTypeDefiner.cs:165`). No `StaticBodyProperties` or tuple container is registered, so store derived floats. Storing inputs rather than `Body` keeps the constants tunable. The main hero's id is `"main_hero"` (`CS/Campaign.cs:1227`).
 - **[C] Main hero: snapshot at `OnCharacterCreationIsOverEvent`, `i == 9`.** The player can step back to earlier stages until the end (`CharacterCreationManager.cs:107-123`), and `OnNewGameCreated` / `OnSessionLaunched` / PartialFollowUpEnd run before creation (`CS/Campaign.cs:1549-1561`). Index 9 runs after DynamicBody's index-1 baseline and after advanced start (index 8). At the same point set `MainHero.HitPoints = MaxHitPoints` (5.2 #4); the veteran reset at `i == 0` has already run.
 - **[C] Other heroes on a new game:** the same sweep snapshots every living hero without an entry: XML lords and notables (`Hero.Deserialize`, `CS/Hero.cs:1634`, no `HeroCreated`) and the StoryMode family, whose bodies are overwritten during creation (`SM/StoryModeObjects/StoryModeHeroes.cs:76-130`, `SM/.../StoryModeCharacterCreationCampaignBehavior.cs:232-234,329-331,658-673,744-746`).
 - **[C] Heroes created later:** pending set on `HeroCreated` (`IMbEvent<Hero, bool>`, `CS/CampaignEvents.cs:611`), snapshot on the next `HourlyTickEvent` (`:845`). `DynamicBodyCampaignBehavior.OnHeroCreated` re-rolls Weight and Build for `!bornNaturally` heroes inside the same event (`:99-106`; `HeroCreator.cs:323` passes `isOffspring`), and `MbEvent` listeners run LIFO, so we could see pre-roll values. `HeroComesOfAgeEvent` does not change the body.
@@ -933,6 +933,50 @@ static class BodyLockPatch                                       // layer C
 9. **Generated hero ids** are assumed unique while the hero lives; reuse after death is handled by the cleanup.
 10. **Balance:** ±11 is a flavour term; constants are a proposal **(unverified in play)**.
 
+#### 4.4.7 Config file `ironflesh.json` (user requirement, step 6)
+
+- **Location:** `Module/ironflesh.json`, next to `SubModule.xml`. It is a source file of the module folder, so `deploy.ps1` copies it with `Module/`. The folder is found from the Ironflesh assembly (`bin/Win64_Shipping_Client/../..`, accepted when it holds `SubModule.xml`); otherwise from `ModuleHelper.GetModuleFullPath("Ironflesh")` (`TaleWorlds.ModuleManager/ModuleHelper.cs:71-74`, which throws for an unknown id, so the call is guarded).
+- **When it is read:** once, in `IronfleshSubModule.OnSubModuleLoad`, into `AsymHp.Body` (a `BodyConfig`). It is parsed with the game's `Newtonsoft.Json` 13 (`bin/Win64_Shipping_Client`, reference `Private=false`), with JSON comments allowed.
+- **Shape and meaning:** for each of `body.height`, `body.build` (muscle) and `body.weight` (fat), an `offset` and `points`:
+  ```
+  effective = clamp(slider + offset, 0, 1)        // offset −1..1, default 0
+  Body     += points × (effective − 0.5)          // points 0..50; defaults 12 / 10 / 0 from AsymHp
+  ```
+  An optional `body.normaliseHeightByGender` (default false) is applied to the raw height before the offset, using the medians `HeightMedianMale` / `HeightMedianFemale` = 30/63 (the vanilla key medians of 4.4.2). For example, offset +0.6 on an average 0.5 slider gives 1.0, the maximum (+6 HP for height).
+- **Applied at evaluation time** on the stored raw snapshots (`AsymHp.BodyTerm(h, b, w, AsymHp.Body, isFemale)`). Editing the file and restarting changes HP without a new snapshot. This is also why weight is snapshotted even though its default points are 0.
+- **Never crashes:** a missing or unreadable file, empty or invalid JSON, a non-object root, a wrong type or a non-finite number all fall back to the default. An out-of-range value is clamped. An unknown key is ignored (keys starting with `_`, such as the shipped `_comment`, are comments). Each case writes a `[Ironflesh] Config: …` line (`Debug.Print`), plus one summary line with the active values. All defaults and ranges are constants in `AsymHp.Math.cs` (`BodyHeightPts`, `BodyBuildPts`, `BodyWeightPts`, `BodyOffsetMin/Max`, `BodyPointsMin/Max`, `NormaliseHeightByGender`).
+- The shipped file holds the defaults, and a unit test checks that it parses without warnings to `BodyConfig.Default`.
+
+#### 4.4.8 As built (PLAN steps 6-7; checked against code, unverified in game)
+
+- **`IronfleshBodyBehavior`** (`src/Ironflesh/IronfleshBodyBehavior.cs`):
+  - Saved data: **three** `Dictionary<string,float>` (`Ironflesh_BodyHeight_v1`, `_BodyBuild_v1`, `_BodyWeight_v1`; registered container, `SS/SaveableBasicTypeDefiner.cs:165`) and `Ironflesh_BodyCreationDone_v1` (bool). A null record is replaced by an empty dictionary.
+  - Provider: `AsymHp.BodyTermProvider`, which does only dictionary lookups (height and build, plus weight when present). A hero without a height or build entry gets 0 and is queued; nothing is snapshotted inside `MaxHitpoints`.
+  - `i == 9` (`IMbEvent<int>`, `CS/CampaignEvents.cs:609`): snapshot every living hero (`Hero.AllAliveHeroes` and the living ones in `Hero.DeadOrDisabledHeroes`, `CS/Hero.cs:797-799`), set the creation flag, drop the pending queue, refill the main hero, then `ClampAllHeroes` and `ResyncAllRosters`. These are needed because session launch, which normally clamps and resyncs, ran before creation. MbEvent runs newest listeners first (`CS/MbEvent.cs:24-43`) and this behaviour registers after `AsymHpCampaignBehavior`, so it runs before that behaviour's own `i == 9` refill (which is then a no-op).
+  - Full HP after a snapshot: vanilla fills HP while the body term is still 0 (`Hero.SetCharacterObject`, `CS/Hero.cs:2021`) and the clamps only lower HP, so every snapshot path (`i == 9`, hourly, load backfill) refills a hero who was at full HP before the write to the new max. A positive body term would otherwise leave him up to +11 below max until he heals.
+  - `HeroCreated` (`:611`): queue only, because DynamicBody re-rolls the body after our listener (MbEvent order, 5.1). `HourlyTickEvent` (`:845`): snapshot the queue (taken by swap, since the clamp can queue again), then `ClampHero` and `ResyncHero` for each hero.
+  - `OnGameLoadedEvent` (`:869`): set the creation flag and backfill. The main hero's build and weight come from DynamicBody's `_unmodifiedBuild` / `_unmodifiedWeight` (`DynamicBodyCampaignBehavior.cs:27-29`, saved `:131-132`, -1 = unset) through reflection, else the live values.
+  - `HeroKilledEvent` (`:721`): remove all three entries and the queue entry. `OnPlayerBodyPropertiesChangedEvent` (`:599`): log the live native and managed height next to the snapshot.
+  - Every handler is guarded.
+- **Height reader** (`BodyReader`):
+  - `KeyPart8 == 0` → 0.5.
+  - Native: `FaceGenerationParams.Create()` (`MB/FaceGenerationParams.cs:78-112`, which allocates `KeyWeights = new float[320]`), then `CurrentRace`, `CurrentGender` and `CurrentAge` as `BodyGenerator.InitBodyGenerator` sets them (`MB/BodyGenerator.cs:30-39`), then `MBBodyProperties.GetParamsFromKey(ref p, hero.BodyProperties, false, false)` (`MB/MBBodyProperties.cs:22-25`) and `HeightMultiplier` (`FaceGenerationParams.cs:60`).
+  - The first native exception switches to the managed decode `AsymHp.ManagedHeight01` for the rest of the session. A native crash (access violation) cannot be caught **(risk, unverified)**.
+  - The first 40 snapshots log native, managed and the chosen value.
+- **Body lock** (`src/Ironflesh/BodyLockPatch.cs`):
+  - Patch target: `[HarmonyPatch(typeof(CharacterObject), "UpdatePlayerCharacterBodyProperties", BodyProperties, int, bool)]`, the override at `CS/CharacterObject.cs:399-409`; the parameter names `properties`, `race` and `isFemale` match.
+  - Installed in `OnSubModuleLoad` by `new Harmony("Ironflesh").PatchAll(assembly)` inside try/catch. The code then checks through `Harmony.GetPatchInfo` that the prefix is attached, and logs the result.
+  - The prefix acts only when `CreationDone`, `IsPlayerCharacter` and `IsHero` hold. It keeps race, gender, `Weight` and `Build`. A request that changes race or gender (a Ctrl+V paste carries the gender, `FaceGenVM.SetBodyProperties`; a debug editor or a multi-race mod can change both) keeps the whole old static key, because the new key's face and hair indices belong to another race or gender and decoding them with the kept ones would make the comparison meaningless. Otherwise it merges the static key in `BodyLock.KeepBodyKeys`:
+    - unchanged key → pass;
+    - decode old and new; if height and every body key (`GroupId == 0`, plus the hidden `height` / `weight` / `build` keys of `FaceGenVM.cs:1508-1522`) are within `BodyLockTolerance` = 0.02 → take the new key unmerged (face and hair edit);
+    - otherwise copy those keys from old to new, re-encode with `ProduceNumericKeyWithParams(p, false, false, ref bp)` (`MB/MBBodyProperties.cs:37-40`) and decode the result: if a body key moved → **keep the old key** (face edit dropped), else use the merged key;
+    - any exception → keep the old key, unless the body was already known to be unchanged.
+
+    The prefix catches everything. Whenever the old key is kept although the request carried another key (face or hair edit dropped), the player also gets an on-screen message (`InformationManager.DisplayMessage`), not only a log line.
+  - `earsAreHidden` and `mouthHidden` are always false in the lock, while the editor passes `isDressed && Equipment.EarsAreHidden` (`BodyGenerator.cs:37,44`). Whether this changes any face key is **unverified**.
+- **Dependency:** `Module/SubModule.xml` lists `Bannerlord.Harmony` `DependentVersion="v2.4.2"`. The launcher ignores the change set (`ApplicationVersion.IsSame(…, checkChangeSet: false)`, `Launcher.Library/LauncherVM.cs:434`, `Library/ApplicationVersion.cs:69-77`), so it matches the installed `v2.4.2.248`. The csproj references `0Harmony.dll` from the workshop `bin/Win64_Shipping_Client` with `Private=false`.
+- **Tests:** offline `BodyTermConfigTests`, `BodyBehaviorTests` and `ConfigParseTests`; in game `body_snapshot`, `body_config`, `body_lock`, `body_death_cleanup` and `body_new_hero`, plus body checks in `hero_hp_fresh`, `veteran_death_cleanup` and `veteran_save_roundtrip` (TESTING §5.2). None of the in-game tests has run yet.
+
 ---
 
 ## 5. Implementation plan
@@ -960,8 +1004,8 @@ static class BodyLockPatch                                       // layer C
 3. **Campaign behaviours**, all registered in `OnGameStart`, with their static `Instance` cleared in `OnGameEnd`:
    - `AsymHpCampaignBehavior` (as built, PLAN step 4): clamp on session launch and daily; main hero to full HP at `i == 9`; wounded-hero roster resync (5.2 row 2) on session launch (which also turns `AsymHp.ScaledWoundedLimit` on), hourly, for the involved parties at `MapEventStarted` and `MapEventEnded`, and for a hero's party and prison rosters at `HeroGainedSkill`, `HeroLevelledUp` and `PerkOpenedEvent`. Every handler is wrapped in try/catch; a failed resync turns the scaled limit off for the session and recounts once under the vanilla limit;
    - `IronfleshVeteranBehavior` (4.3): initial strengths, honourable-battle rule, battle counter, display, seeding, death cleanup;
-   - `IronfleshBodyBehavior` (4.4): body snapshot and death cleanup. Its `i == 9` listener runs after `AsymHpCampaignBehavior`'s (same event, later registration), so it must refill the main hero again after the snapshot.
-4. **Harmony, now required** (`Bannerlord.Harmony` must be a declared dependency):
+   - `IronfleshBodyBehavior` (4.4): body snapshot and death cleanup. **Correction (step 6):** `MbEvent` listeners run newest first (`AddNonSerializedListener` prepends, `Invoke` walks the list, `CS/MbEvent.cs:24-43`), so a later-registered `i == 9` listener runs *before* `AsymHpCampaignBehavior`'s, not after. The body behaviour therefore refills the main hero itself, right after its snapshot, which is correct in either order.
+4. **Harmony, now required** (`Bannerlord.Harmony` is a declared dependency since step 7):
    - required: the body lock, a prefix on `CharacterObject.UpdatePlayerCharacterBodyProperties` (4.4.4 #4);
    - optional: `PayForCrimeAction` and `TownHorseRaceMissionController`.
    DADG already depends on Harmony, so it is installed in the target setup.
@@ -992,7 +1036,7 @@ static class BodyLockPatch                                       // layer C
 Ironflesh is its own module (this repo), not part of Brd.ModTools.
 
 - Reference `TaleWorlds.CampaignSystem.dll`, `TaleWorlds.Core.dll`, `TaleWorlds.MountAndBlade.dll`, `TaleWorlds.Library.dll`, `TaleWorlds.Localization.dll`, and `SandBox.dll` if needed, from `Game/bin/Win64_Shipping_Client` (and `Game/Modules/SandBox/bin/...`), with `Private=false`. Brd.ModTools lacks the CampaignSystem reference (`<RE>/src/Brd.ModTools/Brd.ModTools.csproj:20-53`), so its csproj is not a complete template.
-- `SubModule.xml` depends on Native, SandBoxCore, Sandbox at v1.5.7, and loads after DellarteDellaGuerra when present. The body lock (4.4.4) adds a required dependency on `Bannerlord.Harmony` and a `Private=false` reference to its `0Harmony.dll` (path in the workshop or `Modules` folder **(unverified)**).
+- `SubModule.xml` depends on Native, SandBoxCore, Sandbox at v1.5.7, and loads after DellarteDellaGuerra when present. The body lock (4.4.4) adds a required dependency on `Bannerlord.Harmony` and a `Private=false` reference to its `0Harmony.dll`; done in step 7 (workshop `2859188632/bin/Win64_Shipping_Client/0Harmony.dll`, assembly 2.4.2.0, overridable with `-p:HarmonyDir=`).
 - In Bannerlord-RE, fix `HeavyAttackDamageModel` to chain through `BaseModel` before testing alongside DADG (section 2), or disable Brd.ModTools during tests.
 
 ### 5.4 C# sketch (1.5.7 APIs as read; names marked // verify were not compile-checked)

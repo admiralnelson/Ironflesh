@@ -22,7 +22,7 @@
 
     <!-- Bannerlord.Harmony (Steam Workshop 2859188632, v2.4.2), needed for the body-edit lock (DESIGN §4.4.4).
          Override with -p:HarmonyDir=... ; never copied into our module (Private=false). -->
-    <HarmonyDir Condition="'$(HarmonyDir)' == ''">D:\steam\steamapps\workshop\content\261550\2859188632\bin\Gaming.Desktop.x64_Shipping_Client</HarmonyDir>
+    <HarmonyDir Condition="'$(HarmonyDir)' == ''">D:\steam\steamapps\workshop\content\261550\2859188632\bin\Win64_Shipping_Client</HarmonyDir>
   </PropertyGroup>
 
   <!-- The offline unit tests (tests/Ironflesh.Tests) call the internal AsymHp formulas (TESTING §1.1). -->
@@ -43,7 +43,15 @@
     <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordBin)\TaleWorlds.MountAndBlade.dll" Private="false" />
     <Reference Include="TaleWorlds.ObjectSystem" HintPath="$(BannerlordBin)\TaleWorlds.ObjectSystem.dll" Private="false" />
     <Reference Include="SandBox" HintPath="$(GameDir)\Modules\SandBox\bin\Win64_Shipping_Client\SandBox.dll" Private="false" />
+    <!-- Module folder lookup fallback (IronfleshConfig.ResolveModuleDir). -->
+    <Reference Include="TaleWorlds.ModuleManager" HintPath="$(BannerlordBin)\TaleWorlds.ModuleManager.dll" Private="false" />
+    <!-- ironflesh.json (IronfleshConfig); the game ships Newtonsoft.Json 13 in its bin folder. -->
+    <Reference Include="Newtonsoft.Json" HintPath="$(BannerlordBin)\Newtonsoft.Json.dll" Private="false" />
+    <!-- Body lock (BodyLockPatch, PLAN step 7). -->
     <Reference Include="0Harmony" HintPath="$(HarmonyDir)\0Harmony.dll" Private="false" />
   </ItemGroup>
+
+  <!-- Module/ironflesh.json is a source file of the module folder itself (deploy.ps1 copies Module/), not a build
+       output, so nothing to copy here. -->
 
 </Project>

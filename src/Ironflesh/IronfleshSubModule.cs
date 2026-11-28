@@ -12,6 +12,17 @@ namespace Ironflesh;
 /// </summary>
 public sealed class IronfleshSubModule : MBSubModuleBase
 {
+    /// <summary>
+    /// Once per process: read Module/ironflesh.json (DESIGN §4.4.7) and attach the Harmony body lock (§4.4.4 #4).
+    /// Both log and never throw.
+    /// </summary>
+    protected override void OnSubModuleLoad()
+    {
+        base.OnSubModuleLoad();
+        IronfleshConfig.LoadAtStartup();
+        BodyLock.Install();
+    }
+
     protected override void OnGameStart(Game game, IGameStarter gameStarterObject)
     {
         base.OnGameStart(game, gameStarterObject);
@@ -21,7 +32,7 @@ public sealed class IronfleshSubModule : MBSubModuleBase
             starter.AddModel<CharacterStatsModel>(new AsymHpCharacterStatsModel());
             starter.AddBehavior(new AsymHpCampaignBehavior());
             starter.AddBehavior(new IronfleshVeteranBehavior());   // sets AsymHp.BattleCountProvider (DESIGN §4.3)
-            // Step 6: AddBehavior(new IronfleshBodyBehavior()) — sets AsymHp.BodyTermProvider.
+            starter.AddBehavior(new IronfleshBodyBehavior());      // sets AsymHp.BodyTermProvider (DESIGN §4.4)
         }
     }
 

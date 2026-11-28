@@ -40,6 +40,9 @@
     <Reference Include="TaleWorlds.SaveSystem" HintPath="$(BannerlordBin)\TaleWorlds.SaveSystem.dll" Private="true" />
     <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordBin)\TaleWorlds.MountAndBlade.dll" Private="true" />
     <Reference Include="TaleWorlds.DotNet" HintPath="$(BannerlordBin)\TaleWorlds.DotNet.dll" Private="true" />
+    <!-- IronfleshConfig parses ironflesh.json with the game's Newtonsoft.Json (BodyConfigTests). -->
+    <Reference Include="Newtonsoft.Json" HintPath="$(BannerlordBin)\Newtonsoft.Json.dll" Private="true" />
+    <Reference Include="TaleWorlds.ModuleManager" HintPath="$(BannerlordBin)\TaleWorlds.ModuleManager.dll" Private="true" />
     <!-- Test-only: pins AsymHpMissionLogic.CustomGameTypeName to the real CustomGame type. The mod does not reference it. -->
     <Reference Include="TaleWorlds.MountAndBlade.CustomBattle" HintPath="$(GameDir)\Modules\CustomBattle\bin\Win64_Shipping_Client\TaleWorlds.MountAndBlade.CustomBattle.dll" Private="true" />
   </ItemGroup>

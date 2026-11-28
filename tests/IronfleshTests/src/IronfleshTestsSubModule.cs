@@ -29,16 +29,25 @@ public sealed class IronfleshTestsSubModule : MBSubModuleBase
         new VeteranSeedingTest(),
         new TroopHpFreshTest(),
         new HeroHpFreshTest(),
+        new BodySnapshotTest(),
+        // Swaps AsymHp.Body in memory and restores it in finally; nothing between the swap and the restore ticks.
+        new BodyConfigTest(),
         new ExplainedLinesTest(),
         new WoundedLimitTest(),
         new HeroesClampedTest(),
         new WoundedCacheSyncTest(),
         new PartyPerkScalingTest(),
-        // These two change hero state (forced health, skills), so they run after the read-only campaign checks.
+        // These change hero state (forced health, skills, the main hero's body, restored), so they run after the
+        // read-only campaign checks.
+        new BodyLockTest(),
         new HpClampTest(),
         new WoundedCacheResyncTest(),
         // Kills one lord (not a clan leader); no later test depends on him.
         new VeteranDeathCleanupTest(),
+        // Kills a second lord (one with a body snapshot).
+        new BodyDeathCleanupTest(),
+        // Creates a wanderer and runs a few game hours until the hourly flush snapshots him; the cleanup removes him.
+        new BodyNewHeroTest(),
         // The battle tests open real missions or run campaign time and change the main party (recruits, perks). A
         // failure mid-mission leaves the campaign teardown, whose EndGame also ends a running mission.
         new CampaignBattleHpTest(),

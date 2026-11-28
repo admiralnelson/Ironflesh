@@ -8,8 +8,9 @@
   <ModuleType value="Community" />
 
   <!-- Load order comes from the command line, not from this list (TESTING §2.2); the list only documents what the
-       module needs. Harmony is optional: the module does not use it, it only checks that it loaded
-       (harness_loaded). CustomBattle is needed by custom_battle_hp (TESTING §3.5). -->
+       module needs. Harmony is listed as optional because Ironflesh itself requires it (PLAN step 7); this
+       module only checks that it loaded (harness_loaded) and reads Harmony.GetPatchInfo in body_lock, inside a
+       NoInlining helper. CustomBattle is needed by custom_battle_hp (TESTING §3.5). -->
   <DependedModules>
     <DependedModule Id="Bannerlord.Harmony" Optional="true" />
     <DependedModule Id="Native" DependentVersion="v1.5.7" Optional="false" />

@@ -16,14 +16,14 @@ Section numbers refer to `DESIGN.md`.
 - [x] `Module/SubModule.xml`: Id `Ironflesh`, depends on Native, SandBoxCore, Sandbox v1.5.7. Add DADG as
       optional / LoadBeforeThis.
 - [x] Deploy script (`deploy.ps1`) that copies `Module/` to `<Game>/Modules/Ironflesh`.
-- [ ] TODO: add `Bannerlord.Harmony` as a required dependency in `SubModule.xml` and a `Private=false` reference
-      to its `0Harmony.dll` in the csproj (DESIGN §5.3). The body lock (Step 7) needs Harmony.
+- [x] `Bannerlord.Harmony` is a required dependency in `SubModule.xml`, with a `Private=false` reference
+      to its `0Harmony.dll` in the csproj (DESIGN §5.3), done with Step 7.
 
 ## Step 2: core HP model (DESIGN §4, §5.1-1)
 
 - [x] `AsymHp`: every formula constant in one place (DESIGN §4.3.7, §4.4.5):
       (all in, including the honour-rule and seeding constants added with step 5, except
-      `NormaliseHeightByGender` with step 6. Also `VanillaBaseHp` and `ScaledWoundedLimit`, see below.)
+      `NormaliseHeightByGender`, which came with step 6. Also `VanillaBaseHp` and `ScaledWoundedLimit`, see below.)
       - HP: `TroopBase`, `TroopPerLevel`, `TroopMeleeDiv`, `TroopMin`, `TroopMax`, `HeroBase`, `HeroVigorMul`,
         `HeroSkillDiv`, `MeleeShare`, `LeadershipShare`, `HeroPerkScale`, `WoundedFrac`, `PresenceEnabled`
         (functions in the same class: `TroopCore`, `HeroCore`, `MightyBlowShare`);
@@ -46,7 +46,7 @@ Section numbers refer to `DESIGN.md`.
 ## Step 2b: automated tests (docs/TESTING.md)
 
 - [x] Split `AsymHp` into `AsymHp.Math.cs` (constants, pure functions) and `AsymHp.Game.cs` (adapters).
-- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests at step 2b (114 after steps 3-4 and the review fixes, 186 after step 5, 190 with its in-game test surface), `dotnet test tests/Ironflesh.Tests`.
+- [x] Layer 1: `tests/Ironflesh.Tests` (xUnit, net472), 97 tests at step 2b (114 after steps 3-4 and the review fixes, 186 after step 5, 190 with its in-game test surface, 228 after steps 6-7), `dotnet test tests/Ironflesh.Tests`.
 - [x] Layer 2 module `tests/IronfleshTests`: step runner, menu and character-creation drivers, and the tests
       `harness_loaded`, `model_is_wrapper`, `new_hero_hp`, `troop_hp_fresh`, `hero_hp_fresh`, `explained_lines`
       and `wounded_limit_vanilla` (renamed `wounded_limit` in Step 4). It builds, but has **never run in game**.
@@ -164,19 +164,62 @@ Built 2026-11-28 in `src/Ironflesh/IronfleshVeteranBehavior.cs` (rule and seeds 
 
 ## Step 6: body snapshot behaviour (DESIGN §4.4)
 
-- [ ] `IronfleshBodyBehavior`: two `Dictionary<string,float>` (height01, build01) plus `_creationDone`.
-- [ ] Snapshot the main hero and every living hero at `OnCharacterCreationIsOverEvent` `i == 9`, then refill
-      main-hero HP. `HeroCreated` → pending → next `HourlyTickEvent`. Backfill on `OnGameLoadedEvent`. Remove on
-      `HeroKilledEvent`.
-- [ ] Height: native `GetParamsFromKey` → `HeightMultiplier`; managed decode as fallback, logged side by side;
-      `KeyPart8 == 0` → 0.5.
+Built 2026-11-28 in `src/Ironflesh/IronfleshBodyBehavior.cs` and `IronfleshConfig.cs` (term and decode as pure
+functions in `AsymHp.Math.cs`); checked against code, **unverified in game** (DESIGN §4.4 "As built").
+
+- [x] `IronfleshBodyBehavior`: three saved `Dictionary<string,float>` with the raw sliders (height, build, weight;
+      `Ironflesh_BodyHeight_v1`, `_BodyBuild_v1`, `_BodyWeight_v1`) plus `Ironflesh_BodyCreationDone_v1`. Weight is
+      stored too, so turning on its points in `ironflesh.json` never needs a new snapshot. It sets
+      `AsymHp.BodyTermProvider`: only dictionary lookups (height and build, plus weight when present); a hero without
+      a height or build entry gets 0 and is queued.
+- [x] Snapshot every living hero (disabled ones included) at `OnCharacterCreationIsOverEvent` `i == 9`, then set the
+      creation flag, refill the main hero's HP, clamp all heroes and resync the wounded cache. `HeroCreated` → pending
+      → next `HourlyTickEvent` (then clamp and resync that hero). Backfill on `OnGameLoadedEvent`, where the main
+      hero's build and weight come from DynamicBody's `_unmodifiedBuild` / `_unmodifiedWeight` when set. Remove all
+      three entries on `HeroKilledEvent`. Every snapshot refills a hero who was at full HP before it (vanilla filled HP
+      while the body term was 0, and the clamps only lower HP).
+- [x] Height: native `GetParamsFromKey` → `HeightMultiplier` (set up as `BodyGenerator.InitBodyGenerator`);
+      managed decode `((KeyPart8 >> 19) & 63) / 63` as fallback (after the first native exception, for the rest
+      of the session); `KeyPart8 == 0` → 0.5. Both values are logged for the first 40 heroes
+      (`HeightLogSample`) and after every player body edit.
+- [x] New user requirement: `Module/ironflesh.json` (deployed with the module) with an offset per slider
+      (`effective = clamp(slider + offset, 0, 1)`), points per slider (defaults 12 / 10 / 0 from `AsymHp`) and
+      `normaliseHeightByGender` (off). Read once in `OnSubModuleLoad`. Applied at evaluation time on the raw
+      snapshot. Validation: offsets −1..1, points 0..50, clamped. Missing file, invalid JSON, wrong types and unknown
+      keys → defaults plus a `[Ironflesh] Config:` log line, never a crash (DESIGN §4.4.7).
+- [x] `NormaliseHeightByGender` (default false) with the vanilla medians 30/63 as constants.
+- [x] Unit tests: `BodyTermConfigTests` (offset +0.6 on 0.5 → 1.0, clamping, negative offsets, weight points,
+      DESIGN grid through the config overload, NaN sliders, normalisation, managed decode, body-key comparison),
+      `BodyBehaviorTests` (save keys, null record, creation flag, `ResetState`), `ConfigParseTests` (shipped file
+      parses without warnings, its values not pinned; defaults pinned against an inline copy; integers beyond `long`
+      clamped, valid, partial, missing file, invalid JSON, out of range, wrong types, comments and
+      unknown keys); 230 offline tests in total.
+- [x] In-game tests written, **not run**: `body_snapshot`, `body_config` (offset moved by 0.6 from the deployed one,
+      so it also works when the user ships +0.6), `body_death_cleanup`, `body_new_hero`; `hero_hp_fresh` now includes the body term;
+      `veteran_death_cleanup` checks that the body entries are removed; `veteran_save_roundtrip` compares the three
+      dictionaries.
+- [ ] First in-game run; read the native vs managed height log and decide on gender normalisation (Step 9).
 
 ## Step 7: Harmony body lock (DESIGN §4.4.4 #4)
 
-- [ ] Prefix on `CharacterObject.UpdatePlayerCharacterBodyProperties(BodyProperties, int, bool)` after creation:
-      keep Weight, Build, race and gender; copy height and body (`GroupId == 0`) key weights from the old key;
-      allow face and hair. Do not hide the Body tab.
-- [ ] Fallback if the key round trip is not exact: keep the old static key when height or body keys differ.
+Built 2026-11-28 in `src/Ironflesh/BodyLockPatch.cs`; checked against code, **unverified in game**.
+
+- [x] `Bannerlord.Harmony` `v2.4.2` is a required dependency in `Module/SubModule.xml`, listed first, with BLSE
+      `LoadBeforeThis` metadata. `new Harmony("Ironflesh").PatchAll()` runs in `OnSubModuleLoad`; failures are
+      caught and logged, and the code checks and logs that the prefix is attached.
+- [x] Prefix on `CharacterObject.UpdatePlayerCharacterBodyProperties(BodyProperties properties, int race,
+      bool isFemale)`, active only after creation (the saved flag): keep Weight, Build, race and gender. Merge the
+      static key: decode old and new, copy `HeightMultiplier` and every deform key with `GroupId == 0` (plus the
+      hidden `height` / `weight` / `build` keys) from old to new, re-encode with `ProduceNumericKeyWithParams`,
+      decode again and check. A request that changes race or gender keeps the whole old static key.
+      A face-only edit (body keys unchanged) passes the new key through without merging. The
+      Body tab is not hidden.
+- [x] Fallback: if the round trip moves a body key, or a native call throws while height or body differ (or
+      whether they differ cannot be told), the old static key is kept; the prefix itself never throws. A dropped face or hair edit shows an on-screen message.
+- [x] In-game test written, **not run**: `body_lock` (stops unless the prefix is attached; weight, build, race and gender kept;
+      height bits kept; a face-key edit kept through the merge; a combined body+face edit; a race/gender change
+      rejected with the old key; the body and DynamicBody's baseline are restored afterwards).
+- [ ] First in-game run, then a manual V-key and Ctrl+V check (checklist).
 
 ## Step 8: small Harmony fixes (optional)
 

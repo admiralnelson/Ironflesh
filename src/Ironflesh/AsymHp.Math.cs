@@ -37,7 +37,27 @@ internal static partial class AsymHp
     public const double VetXpX0 = 20000.0, VetXpK = 1.48, VetBattlesB0 = 12.5, VetBattlesK = 2.15;
 
     // ---- Body shape (DESIGN §4.4.2): 12·(height01−0.5) + 10·(build01−0.5) [+ 0·(weight01−0.5)] ----
+    // Defaults; Module/ironflesh.json may override the points and add a per-slider offset (DESIGN §4.4.7).
     public const float BodyHeightPts = 12f, BodyBuildPts = 10f, BodyWeightPts = 0f;
+    /// <summary>The average slider value; also the height used for an unknown key (KeyPart8 == 0).</summary>
+    public const float BodyNeutral = 0.5f;
+    // Valid ranges of the ironflesh.json values; out-of-range values are clamped and logged.
+    public const float BodyOffsetMin = -1f, BodyOffsetMax = 1f, BodyPointsMin = 0f, BodyPointsMax = 50f;
+    // Optional gender normalisation of height, off by default (DESIGN §4.4.2). The medians are the vanilla key
+    // medians (30 of 63 for 199 men and 198 women); DADG men read lower (unverified, decide from the body log).
+    public const bool NormaliseHeightByGender = false;
+    public const float HeightMedianMale = 30f / 63f, HeightMedianFemale = 30f / 63f;
+    /// <summary>How many heroes get a "native vs managed height" log line per session (DESIGN §4.4.6 #1).</summary>
+    public const int HeightLogSample = 40;
+    /// <summary>Tolerance of the body-lock round-trip check, in 0..1 slider units (a 6-bit step is 1/63).</summary>
+    public const float BodyLockTolerance = 0.02f;
+
+    /// <summary>
+    /// The active body settings: the defaults above, replaced once at OnSubModuleLoad by IronfleshConfig from
+    /// Module/ironflesh.json. Read at evaluation time on the stored raw snapshots, so a changed file applies after a
+    /// game restart without a new snapshot.
+    /// </summary>
+    public static BodyConfig Body = BodyConfig.Default;
 
     // ---- Honour rule: battle difficulty D (DESIGN §4.3.2; evaluated by BattleRule below) ----
     // D = min(DCap, (E0 + s) / (F0 + s)), the vanilla StrengthRatio shape (MapEventSide.cs:341-367).
@@ -106,9 +126,65 @@ internal static partial class AsymHp
     public static float VeteranBattles(int battles)
         => (float)(VetBattlesK * Math.Log(1.0 + Math.Max(0, battles) / VetBattlesB0, 2.0));
 
-    /// <summary>Body term of DESIGN §4.4.2 from snapshotted 0..1 values; 0 for an average body.</summary>
+    /// <summary>Body term of DESIGN §4.4.2 from snapshotted 0..1 values with the default settings.</summary>
     public static float BodyTerm(float height01, float build01, float weight01)
-        => BodyHeightPts * (height01 - 0.5f) + BodyBuildPts * (build01 - 0.5f) + BodyWeightPts * (weight01 - 0.5f);
+        => BodyTerm(height01, build01, weight01, BodyConfig.Default, isFemale: false);
+
+    /// <summary>
+    /// Body term of DESIGN §4.4.2 with the ironflesh.json settings (§4.4.7): each raw snapshot is optionally
+    /// normalised (height only), then shifted by its offset and clamped to 0..1, then weighted around 0.5:
+    /// <c>points × (clamp(slider + offset, 0, 1) − 0.5)</c>, summed over height, build and weight.
+    /// </summary>
+    public static float BodyTerm(float height01, float build01, float weight01, in BodyConfig c, bool isFemale)
+    {
+        float h = SanitiseSlider(height01);
+        if (c.NormaliseHeightByGender)
+            h = NormaliseHeight(h, isFemale ? HeightMedianFemale : HeightMedianMale);
+        return c.HeightPoints * (ApplyOffset(h, c.HeightOffset) - BodyNeutral)
+               + c.BuildPoints * (ApplyOffset(build01, c.BuildOffset) - BodyNeutral)
+               + c.WeightPoints * (ApplyOffset(weight01, c.WeightOffset) - BodyNeutral);
+    }
+
+    /// <summary>The effective slider: clamp(slider + offset, 0, 1). A NaN slider counts as average.</summary>
+    public static float ApplyOffset(float slider01, float offset)
+        => MathF.Clamp(SanitiseSlider(slider01) + (float.IsNaN(offset) ? 0f : offset), 0f, 1f);
+
+    /// <summary>A raw slider value clamped to 0..1; NaN or infinity reads as average (0.5).</summary>
+    public static float SanitiseSlider(float v)
+        => float.IsNaN(v) || float.IsInfinity(v) ? BodyNeutral : MathF.Clamp(v, 0f, 1f);
+
+    /// <summary>Optional gender normalisation (DESIGN §4.4.2): clamp(0.5 + (h − median), 0, 1).</summary>
+    public static float NormaliseHeight(float height01, float median)
+        => MathF.Clamp(BodyNeutral + (height01 - median), 0f, 1f);
+
+    /// <summary>
+    /// Managed height decode (DESIGN §4.4.1): ((KeyPart8 &gt;&gt; 19) &amp; 63) / 63, the bits the private
+    /// BodyProperties.ClampHeightMultiplierFaceKey reads (Core/BodyProperties.cs:175-186). A zero KeyPart8 means an
+    /// unknown key and reads as 0.5. Agreement with the native HeightMultiplier is unverified; both are logged.
+    /// </summary>
+    public static float ManagedHeight01(ulong keyPart8)
+        => keyPart8 == 0UL ? BodyNeutral : ((keyPart8 >> 19) & 63UL) / 63f;
+
+    /// <summary>
+    /// Body lock (DESIGN §4.4.4 #4): true when the height or any body deform key (<paramref name="isBody"/>) differs
+    /// by more than BodyLockTolerance between two decoded keys. Keys beyond either array count as body keys that
+    /// cannot be compared, so a length mismatch reads as "differs".
+    /// </summary>
+    public static bool BodyKeysDiffer(float heightA, float heightB, float[] keysA, float[] keysB, bool[] isBody)
+    {
+        if (Math.Abs(heightA - heightB) > BodyLockTolerance)
+            return true;
+        for (int i = 0; i < isBody.Length; i++)
+        {
+            if (!isBody[i])
+                continue;
+            if (i >= keysA.Length || i >= keysB.Length)
+                return true;
+            if (Math.Abs(keysA[i] - keysB[i]) > BodyLockTolerance)
+                return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Campaign troop agent max HP with the Sandbox party-leader perk bonus scaled by base/100 (DESIGN §4.1, §5.2
@@ -180,6 +256,20 @@ internal static partial class AsymHp
 
     /// <summary>Vanilla power of one healthy hero of the given level.</summary>
     public static float HeroPower(int level) => TroopPower(level / HeroLevelsPerTier + 1) * HeroPowerMul;
+}
+
+/// <summary>
+/// Body settings (DESIGN §4.4.7), read from Module/ironflesh.json by IronfleshConfig. The offsets shift a slider
+/// before the term (effective = clamp(slider + offset, 0, 1)); the points are the HP for the full 0..1 slider range
+/// (±points/2 around the average). <see cref="Default"/> comes from the AsymHp constants.
+/// </summary>
+internal readonly record struct BodyConfig(
+    float HeightOffset, float BuildOffset, float WeightOffset,
+    float HeightPoints, float BuildPoints, float WeightPoints,
+    bool NormaliseHeightByGender)
+{
+    public static BodyConfig Default => new(0f, 0f, 0f,
+        AsymHp.BodyHeightPts, AsymHp.BodyBuildPts, AsymHp.BodyWeightPts, AsymHp.NormaliseHeightByGender);
 }
 
 /// <summary>Why a side's battle did or did not count (DESIGN §4.3.2 rule; reasons as in §4.3.3).</summary>

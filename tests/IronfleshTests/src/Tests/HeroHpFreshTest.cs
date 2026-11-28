@@ -9,8 +9,8 @@ namespace IronfleshTests.Tests;
 /// <summary>
 /// Hero HP on a fresh campaign (TESTING §5.1): for the main hero and every living lord, Hero.MaxHitPoints
 /// (CS/Hero.cs:375) equals the pure AsymHp formulas fed from the hero's own level, attributes, skills, TotalXp and
-/// the wrapped model's perks and the Veteran battle count (PLAN step 5, read from the behaviour's dictionary). The body
-/// term is 0 until PLAN step 6 adds its provider. No cap:
+/// the wrapped model's perks, the Veteran battle count (PLAN step 5) and the body snapshot (PLAN step 6), both read from
+/// the behaviours' dictionaries. No cap:
 /// values above 100 are allowed. Only mismatches, the main hero and the totals are written, to keep the file short.
 /// </summary>
 internal sealed class HeroHpFreshTest : SingleStepTest
@@ -24,7 +24,8 @@ internal sealed class HeroHpFreshTest : SingleStepTest
         // dictionary here, not through the AsymHp.BattleCount adapter.
         ctx.True("battle_provider_set", AsymHp.BattleCountProvider != null);
         ctx.True("veteran_behaviour_present", IronfleshVeteranBehavior.Instance != null);
-        ctx.True("no_body_provider_yet", AsymHp.BodyTermProvider == null);
+        ctx.True("body_provider_set", AsymHp.BodyTermProvider != null);
+        ctx.True("body_behaviour_present", IronfleshBodyBehavior.Instance != null);
 
         var heroes = new List<Hero>();
         if (Hero.MainHero != null)
@@ -84,7 +85,7 @@ internal sealed class HeroHpFreshTest : SingleStepTest
         int social = presence ? h.GetAttributeValue(DefaultCharacterAttributes.Social) : 0;
         int best = GameAccess.BestMelee(h);
         int leadership = h.GetSkillValue(DefaultSkills.Leadership);
-        const float body = 0f;    // PLAN step 6
+        float body = BodyAccess.Term(h);   // PLAN step 6: stored raw sliders + ironflesh.json, 0 without a snapshot
         int battles = VeteranAccess.Count(h);   // PLAN step 5: the behaviour's dictionary, 0 when missing
         int totalXp = h.HeroDeveloper?.TotalXp ?? 0;
 
@@ -106,7 +107,7 @@ internal sealed class HeroHpFreshTest : SingleStepTest
         var inputs = new Dictionary<string, object>
         {
             ["level"] = level, ["vigor"] = vigor, ["endurance"] = endurance, ["best_melee"] = best,
-            ["leadership"] = leadership, ["social"] = social, ["presence"] = presence, ["total_xp"] = totalXp,
+            ["leadership"] = leadership, ["body"] = body, ["social"] = social, ["presence"] = presence, ["total_xp"] = totalXp,
             ["core"] = core, ["base_perks"] = basePerks, ["mighty_blow"] = mightyBlow, ["perk_share"] = perkShare,
             ["vet_xp"] = vetXp, ["battles"] = battles, ["vet_battles"] = vetBattles, ["sum"] = sum,
         };

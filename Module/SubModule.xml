@@ -9,12 +9,25 @@
 
   <!-- Optional="true" is parsed by ModuleInfo (TaleWorlds.ModuleManager/ModuleInfo.cs:151-154): the launcher
        does not require DADG, but lists it as a dependency so Ironflesh sorts after it when both are enabled. -->
+  <!-- Bannerlord.Harmony is required for the body lock (DESIGN §4.4.4). The launcher compares versions without the
+       change set (ApplicationVersion.IsSame(checkChangeSet: false), LauncherVM.cs:434, ApplicationVersion.cs:69-77),
+       so "v2.4.2" matches the installed v2.4.2.248. Harmony itself loads before Native (its ModulesToLoadAfterThis). -->
   <DependedModules>
+    <DependedModule Id="Bannerlord.Harmony" DependentVersion="v2.4.2" Optional="false" />
     <DependedModule Id="Native" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="SandBoxCore" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="Sandbox" DependentVersion="v1.5.7" Optional="false" />
     <DependedModule Id="DellarteDellaGuerra" Optional="true" />
   </DependedModules>
+
+  <!-- Community metadata for BUTR launchers (BLSE); ignored by the vanilla launcher. -->
+  <DependedModuleMetadatas>
+    <DependedModuleMetadata id="Bannerlord.Harmony" order="LoadBeforeThis" version="v2.4.2.*" />
+    <DependedModuleMetadata id="Native" order="LoadBeforeThis" version="v1.5.7.*" />
+    <DependedModuleMetadata id="SandBoxCore" order="LoadBeforeThis" version="v1.5.7.*" />
+    <DependedModuleMetadata id="Sandbox" order="LoadBeforeThis" version="v1.5.7.*" />
+    <DependedModuleMetadata id="DellarteDellaGuerra" order="LoadBeforeThis" optional="true" />
+  </DependedModuleMetadatas>
 
   <SubModules>
     <SubModule>

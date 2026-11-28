@@ -45,6 +45,8 @@ internal sealed class VeteranSaveRoundtripTest : ITest, ITestCleanup
         public IronfleshVeteranBehavior? Before;
         public Dictionary<string, int> Battles = new();
         public Dictionary<string, float> Fractions = new();
+        // PLAN step 6: the body snapshots must survive the round trip too.
+        public Dictionary<string, float>[] Body = Array.Empty<Dictionary<string, float>>();
         public string? TopLord;
         public int TopCount;
         public float? TopLine;
@@ -124,6 +126,7 @@ internal sealed class VeteranSaveRoundtripTest : ITest, ITestCleanup
         s.Before = v;
         s.Battles = v.Battles.ToDictionary(p => p.Key, p => p.Value);
         s.Fractions = v.Fractions.ToDictionary(p => p.Key, p => p.Value);
+        s.Body = BodyAccess.Copy(BodyAccess.Require());
         Hero? top = Hero.AllAliveHeroes.Where(h => h.IsLord && h != Hero.MainHero)
             .OrderByDescending(VeteranAccess.Count).ThenBy(h => h.StringId, StringComparer.Ordinal).FirstOrDefault();
         if (top != null)
@@ -179,6 +182,7 @@ internal sealed class VeteranSaveRoundtripTest : ITest, ITestCleanup
             if (!s.Fractions.ContainsKey(p.Key))
                 fdiffs.Add(p.Key);
         ctx.Equal("fractions_identical", 0, fdiffs.Count, ("saved", s.Fractions.Count), ("loaded", v.Fractions.Count));
+        BodyAccess.CompareAfterLoad(ctx, s.Body);
 
         if (s.TopLord == null)
         {

@@ -150,7 +150,9 @@ public sealed class AsymHpCampaignBehavior : CampaignBehaviorBase
     /// (CharacterCreationContent.cs:138-148), which the setter clamps to the max of that moment, before skills and
     /// attributes are final. The event fires for i = 0..9 at the very end of FinalizeCharacterCreationState
     /// (CharacterCreationState.cs:48-57, CampaignEvents.cs:1465-1470); vanilla listeners act at i == 1 and i == 8
-    /// (advanced start), so i == 9 is the last point. PLAN step 6 moves the body snapshot before this refill.
+    /// (advanced start), so i == 9 is the last point. Since PLAN step 6 IronfleshBodyBehavior, which registers later
+    /// and so runs first (CS/MbEvent.cs:24-43), takes the body snapshot and refills the main hero itself; this refill
+    /// is then a no-op, kept so the HP fix does not depend on the body behaviour.
     /// </summary>
     private void OnCharacterCreationIsOver(int index)
     {
@@ -212,16 +214,17 @@ public sealed class AsymHpCampaignBehavior : CampaignBehaviorBase
     {
         int clamped = 0;
         foreach (Hero hero in Hero.AllAliveHeroes.ToList())
-            clamped += Clamp(hero);
+            clamped += ClampHero(hero);
         foreach (Hero hero in Hero.DeadOrDisabledHeroes.ToList())
             if (hero.IsAlive)
-                clamped += Clamp(hero);
+                clamped += ClampHero(hero);
         if (clamped > 0)
             Debug.Print($"[Ironflesh] Clamped HP of {clamped} heroes to their max HP.");
         return clamped;
     }
 
-    private static int Clamp(Hero? hero)
+    /// <summary>HitPoints = Min(HitPoints, MaxHitPoints) for one hero; 1 when it wrote. Callers guard it.</summary>
+    internal static int ClampHero(Hero? hero)
     {
         if (hero?.CharacterObject == null)
             return 0;

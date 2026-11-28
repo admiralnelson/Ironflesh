@@ -18,6 +18,8 @@
     <GameDir Condition="'$(GameDir)' == '' and '$(BANNERLORD_DIR)' != ''">$(BANNERLORD_DIR)</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Mount &amp; Blade II Bannerlord</GameDir>
     <BannerlordBin>$(GameDir)\bin\Win64_Shipping_Client</BannerlordBin>
+    <!-- Same Bannerlord.Harmony folder as src/Ironflesh (body_lock reads Harmony.GetPatchInfo). -->
+    <HarmonyDir Condition="'$(HarmonyDir)' == ''">D:\steam\steamapps\workshop\content\261550\2859188632\bin\Win64_Shipping_Client</HarmonyDir>
   </PropertyGroup>
 
   <!-- Game assemblies: compile against them, never copy them (Private=false). Newtonsoft.Json ships in
@@ -34,6 +36,8 @@
     <Reference Include="TaleWorlds.SaveSystem" HintPath="$(BannerlordBin)\TaleWorlds.SaveSystem.dll" Private="false" />
     <Reference Include="TaleWorlds.ScreenSystem" HintPath="$(BannerlordBin)\TaleWorlds.ScreenSystem.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(BannerlordBin)\Newtonsoft.Json.dll" Private="false" />
+    <!-- body_lock: Harmony.GetPatchInfo on the body-lock target; at run time 0Harmony comes from Bannerlord.Harmony. -->
+    <Reference Include="0Harmony" HintPath="$(HarmonyDir)\0Harmony.dll" Private="false" />
     <Reference Include="SandBox" HintPath="$(GameDir)\Modules\SandBox\bin\Win64_Shipping_Client\SandBox.dll" Private="false" />
     <!-- Custom-battle setup (TESTING §3.5): CustomGameManager, CustomBattleState, CustomBattleHelper. -->
     <Reference Include="TaleWorlds.MountAndBlade.CustomBattle" HintPath="$(GameDir)\Modules\CustomBattle\bin\Win64_Shipping_Client\TaleWorlds.MountAndBlade.CustomBattle.dll" Private="false" />

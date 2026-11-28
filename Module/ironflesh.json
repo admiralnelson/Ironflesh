@@ -1,0 +1,20 @@
+{
+  "_comment": [
+    "Ironflesh settings. Read once when the game starts; restart the game after editing.",
+    "Body-shape HP term for heroes (DESIGN.md 4.4): for each slider (0..1, as in the character editor)",
+    "  effective = clamp(slider + offset, 0, 1)",
+    "  HP       += points * (effective - 0.5)",
+    "so 'points' is the HP span over the whole slider (height 12 = -6..+6, build 10 = -5..+5).",
+    "height = the Height slider, build = muscle (Build slider), weight = fat (Weight slider; 0 points = off).",
+    "offset: -1..1, e.g. 0.6 makes an average 0.5 slider count as 1.0 (the maximum). points: 0..50.",
+    "Values are applied to the body snapshot taken once per hero, so editing this file never re-snapshots.",
+    "Missing keys use the defaults below; invalid values are clamped or replaced and logged in the game log.",
+    "normaliseHeightByGender: optional, off; centres each gender's height on its median before the offset."
+  ],
+  "body": {
+    "height": { "offset": 0.0, "points": 12.0 },
+    "build":  { "offset": 0.0, "points": 10.0 },
+    "weight": { "offset": 0.0, "points": 0.0 },
+    "normaliseHeightByGender": false
+  }
+}
