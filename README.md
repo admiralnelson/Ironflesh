@@ -95,3 +95,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Invoke-IronTest.ps1   
 - Layer 2 has run in game for steps 2-5 (19 tests pass); the step 6-7 tests (`body_snapshot`, `body_config`,
   `body_lock`, `body_death_cleanup`, `body_new_hero`, and the body checks in `hero_hp_fresh`, `veteran_death_cleanup`
   and `veteran_save_roundtrip`) have not run yet.
+
+## License
+
+WTFPL v2. See `LICENSE`.
